@@ -1,0 +1,7 @@
+# Daily Lista Inteligente run (AWS Lambda, container image). Build from notinha_api/.
+FROM public.ecr.aws/lambda/python:3.14
+COPY pyproject.toml uv.lock ./
+RUN pip install uv && uv export --no-dev --frozen --no-emit-project --format requirements-txt > req.txt \
+    && pip install -r req.txt --target "${LAMBDA_TASK_ROOT}" && rm req.txt
+COPY src/ ${LAMBDA_TASK_ROOT}/
+CMD ["workflow.smart_list.lambda_handler.handler"]
