@@ -248,6 +248,41 @@ def test_a_users_rename_follows_the_code_only_for_them(monkeypatch):
     assert save(bia, 11)[1] == product_id  # type: ignore[index]  # Bia gets the LLM's product
 
 
+def test_a_users_category_fix_follows_the_product_only_for_them(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    name = f"Sorvete {uuid4()}"  # unique per run: the products table outlives the tests
+
+    def save(user_id, hour, category):
+        s = state(user_id)
+        s["data"] = DATA.model_copy(
+            update={
+                "store": Store(name="Mercado", id=random_cnpj()),
+                "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
+                "items": [
+                    Item(raw_description="SORVETE", product=Product(name=name), category=category),
+                    Item(raw_description="XPTO", category="BAZAR"),  # no product: LLM's category stays
+                ],
+            }
+        )
+        save_node.node_save(s)
+        with psycopg.connect(DATABASE_URL) as conn:
+            return conn.execute(
+                "SELECT id, category::text FROM purchase_items WHERE purchase_id = %s ORDER BY position",
+                (s["uuid"],),
+            ).fetchall()
+
+    ana, bia = new_user(), new_user()
+    [(item_id, first), (_, other)] = save(ana, 10, "LATICÍNIOS")
+    assert (first, other) == ("LATICÍNIOS", "BAZAR")
+
+    # Ana fixes the category (what PATCH /items does).
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("UPDATE purchase_items SET category = 'DOCES' WHERE id = %s", (item_id,))
+
+    assert [c for _, c in save(ana, 11, "LATICÍNIOS")] == ["DOCES", "BAZAR"]  # her fix wins
+    assert [c for _, c in save(bia, 11, "LATICÍNIOS")] == ["LATICÍNIOS", "BAZAR"]  # Bia gets the LLM's
+
+
 def test_brand_key_ignores_case_accents_and_spaces():
     assert brand_key("Pilão") == brand_key(" PILAO ") == brand_key("pilão") == "pilao"
     assert brand_key("Tio  João") == "tio joao"
