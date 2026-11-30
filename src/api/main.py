@@ -10,6 +10,7 @@ from api.config.config import FRONTEND_ORIGIN
 from api.invoice.router import router as invoice_router
 from api.products.router import router as products_router
 from api.purchases.router import router as purchases_router
+from api.smart_list.router import router as smart_list_router
 
 api = FastAPI(title="Notinha API")
 api.add_middleware(
@@ -23,6 +24,7 @@ api.include_router(auth_router)
 api.include_router(invoice_router)
 api.include_router(purchases_router)
 api.include_router(products_router)
+api.include_router(smart_list_router)
 
 
 @api.exception_handler(redis.exceptions.ConnectionError)

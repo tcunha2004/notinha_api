@@ -46,3 +46,49 @@ Tests use `fakeredis` and a patched Google verifier, so they need neither Redis 
 | `POST /auth/logout`| 204, deletes the session and the cookie                      |
 
 When Redis is unreachable, routes that need it answer 503 `{"detail": "Serviço indisponível"}`.
+
+## Lista Inteligente (cron diário)
+
+Once a day, `workflow/smart_list` rewrites each user's list of what they probably need to buy.
+
+Run it by hand (uses `DATABASE_URL` from `.env`):
+
+```bash
+PYTHONPATH=src uv run python -m workflow.smart_list
+```
+
+It needs the tables and the column added to `db/schema.sql`, which only runs on an empty Postgres
+volume. To keep the data of an existing database, apply just the new part (from the parent folder):
+
+```bash
+docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_smart_list.sql
+```
+
+### Deploy (AWS Lambda + EventBridge)
+
+The Lambda can't reach a Postgres on your machine: it needs a hosted database (Supabase/Neon) with
+`db/schema.sql` applied.
+
+Environment variables of the function:
+
+| Key                | Value                                                       |
+| ------------------ | ----------------------------------------------------------- |
+| `DATABASE_URL`     | the **pooled** Supabase/Neon connection string              |
+| `GOOGLE_CLIENT_ID` | same as `.env` (`api/config/config.py` requires it on load) |
+| `S3_BUCKET_NAME`   | same as `.env` (idem)                                       |
+
+`AWS_REGION` is set by Lambda itself.
+
+1. Create the image repository and push (`<account>` and `<region>` are yours):
+
+   ```bash
+   aws ecr create-repository --repository-name notinha-smart-list
+   aws ecr get-login-password | docker login --username AWS --password-stdin <account>.dkr.ecr.<region>.amazonaws.com
+   docker build --platform linux/amd64 --provenance=false -f Dockerfile.smart_list \
+     -t <account>.dkr.ecr.<region>.amazonaws.com/notinha-smart-list:latest .
+   docker push <account>.dkr.ecr.<region>.amazonaws.com/notinha-smart-list:latest
+   ```
+
+2. Create the function as **Container image** from that image, with a 5 min timeout and 512 MB.
+3. Create an EventBridge rule (or Scheduler) with `cron(0 9 * * ? *)` (06:00 in Brasília) targeting
+   the function.

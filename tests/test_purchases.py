@@ -11,8 +11,8 @@ from test_save_node import (  # importing it also skips this file when Postgres 
     state,
 )
 
-from agent.extraction.nodes.extract.models import Purchase
-from agent.extraction.nodes.save import node as save_node
+from workflow.extraction.nodes.extract.models import Purchase
+from workflow.extraction.nodes.save import node as save_node
 from api.purchases import router as purchases_api
 from api.auth import upsert_user  # bound before conftest's in-memory patch
 from api.config.config import DATABASE_URL
@@ -52,6 +52,7 @@ def test_get_purchase_with_store_and_ordered_items(saved):
     assert [i["raw_description"] for i in body["items"]] == ["ARROZ", "BANANA"]
     # BANANA has no unit price: it gets flagged for a look; ARROZ (2 × 3.50 = 7.00) doesn't.
     assert [i["flagged"] for i in body["items"]] == [False, True]
+    assert [i["smart_list_hit"] for i in body["items"]] == [False, False]
     assert client.get("/purchases").json()[0]["id"] == pid
 
 

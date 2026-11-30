@@ -11,10 +11,10 @@ from fastapi import BackgroundTasks, HTTPException, UploadFile
 from langgraph.types import Command
 from starlette.datastructures import Headers
 
-from agent.extraction import graph as graph_module
-from agent.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
-from agent.extraction.nodes.save.node import DuplicatePurchase
-from agent.extraction.state import SaveStatus
+from workflow.extraction import graph as graph_module
+from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
+from workflow.extraction.nodes.save.node import DuplicatePurchase
+from workflow.extraction.state import SaveStatus
 from api.invoice import router as invoice_router
 
 
@@ -107,6 +107,7 @@ def read_receipt(monkeypatch, *, reading_takes: float, leaves_mid_reading: bool)
     monkeypatch.setattr(graph_module, "node_extract_data", extract)
     monkeypatch.setattr(graph_module, "node_store_logo", lambda _s: {})
     monkeypatch.setattr(graph_module, "node_save", lambda s: saved.append(s["uuid"]) or {})
+    monkeypatch.setattr(graph_module, "node_smart_list_check", lambda _s: {})  # no DB here
     monkeypatch.setattr(invoice_router, "graph", graph_module.Graph())
 
     class Request:

@@ -1,4 +1,4 @@
-from agent.extraction.nodes.extract.models import Store, format_cnpj
+from workflow.extraction.nodes.extract.models import Store, format_cnpj
 
 
 def test_formats_any_printed_variant():
