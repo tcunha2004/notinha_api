@@ -37,6 +37,10 @@ def run(monkeypatch, *responses):
     monkeypatch.setattr(
         graph_module, "node_store_logo", lambda state: {}
     )  # no web here
+    llm.checks = []
+    monkeypatch.setattr(
+        graph_module, "node_smart_list_check", lambda state: llm.checks.append(state["uuid"]) or {}
+    )
     state: GraphState = {
         "uuid": uuid4(),
         "user_id": "u1",
@@ -87,3 +91,8 @@ def test_partial_until_limit_saves_review(monkeypatch):
     assert result["save_status"] == SaveStatus.REVIEW
     assert result["data"] == PARTIAL
     assert llm.calls == extract_node.MAX_EXTRACTION_TRIES
+
+
+def test_smart_list_check_runs_after_save(monkeypatch):
+    _, llm = run(monkeypatch, ExtractionResponse(data=FULL))
+    assert len(llm.checks) == 1

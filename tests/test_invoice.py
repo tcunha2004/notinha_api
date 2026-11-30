@@ -107,6 +107,7 @@ def read_receipt(monkeypatch, *, reading_takes: float, leaves_mid_reading: bool)
     monkeypatch.setattr(graph_module, "node_extract_data", extract)
     monkeypatch.setattr(graph_module, "node_store_logo", lambda _s: {})
     monkeypatch.setattr(graph_module, "node_save", lambda s: saved.append(s["uuid"]) or {})
+    monkeypatch.setattr(graph_module, "node_smart_list_check", lambda _s: {})  # no DB here
     monkeypatch.setattr(invoice_router, "graph", graph_module.Graph())
 
     class Request:
