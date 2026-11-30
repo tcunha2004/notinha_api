@@ -62,3 +62,27 @@ def test_item_that_was_not_listed_is_not_marked(monkeypatch):
 def test_errors_are_swallowed(monkeypatch):
     monkeypatch.setattr(check_node, "DATABASE_URL", "postgresql://nobody@127.0.0.1:1/none")
     assert check_node.node_smart_list_check({"uuid": "x", "user_id": "y"}) == {}
+
+
+def test_an_old_check_does_not_star_receipts_forever(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    user_id = new_user()
+    q("""INSERT INTO smart_list_checks (user_id, key, checked_at, dismissed)
+         VALUES (%s, 'leite integral', '2026-10-01 12:00+00', true)""", user_id)
+    save(user_id, datetime(2026, 11, 15, 10))
+    check_node.node_smart_list_check({"uuid": last_purchase(user_id), "user_id": user_id})
+    assert q("SELECT smart_list_hit FROM purchase_items WHERE purchase_id = %s", last_purchase(user_id)) == [(False,)]
+    assert len(q("SELECT 1 FROM smart_list_checks WHERE user_id = %s", user_id)) == 1
+
+
+def test_replacement_window_counts_days_not_hours(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    user_id = new_user()
+    # Bought on the 15th at 10:00. Checked on the 12th at 08:00 and on the 16th at 11:00 (Brasília):
+    # both are inside "3 days before to 1 day after the purchase date".
+    q("""INSERT INTO smart_list_checks (user_id, key, checked_at) VALUES
+         (%s, 'leite integral', '2026-11-12 11:00+00'), (%s, 'leite integral', '2026-11-16 14:00+00')""",
+      user_id, user_id)
+    save(user_id, datetime(2026, 11, 15, 10))
+    check_node.node_smart_list_check({"uuid": last_purchase(user_id), "user_id": user_id})
+    assert q("SELECT 1 FROM smart_list_checks WHERE user_id = %s", user_id) == []

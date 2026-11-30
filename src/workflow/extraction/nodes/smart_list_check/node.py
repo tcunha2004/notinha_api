@@ -8,6 +8,9 @@ from workflow.extraction.state import GraphState
 
 log = logging.getLogger(__name__)
 
+# Checks made around the purchase: from 3 days before to 1 day after its date (params: date, date).
+_NEARBY = "(checked_at AT TIME ZONE 'America/Sao_Paulo')::date BETWEEN %s::date - 3 AND %s::date + 1"
+
 
 def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
     """Marks the receipt lines that were on the user's Lista Inteligente and checks those items off."""
@@ -20,13 +23,14 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
            WHERE i.purchase_id = %s""",
         (purchase_id,),
     ).fetchall()
-    # On the list now, or checked off by hand and not yet confirmed by a receipt.
+    # On the list now, or checked off by hand around this purchase and not yet confirmed by a receipt.
+    # An older check stays a purchase of its own: it must not mark receipts for ever.
     candidates = {
         key
         for (key,) in conn.execute(
-            """SELECT key FROM smart_list_items WHERE user_id = %s
-               UNION SELECT key FROM smart_list_checks WHERE user_id = %s""",
-            (user_id, user_id),
+            f"""SELECT key FROM smart_list_items WHERE user_id = %s
+                UNION SELECT key FROM smart_list_checks WHERE user_id = %s AND {_NEARBY}""",
+            (user_id, user_id, bought_at, bought_at),
         )
     }
     hits = {item_id: key for item_id, name in lines if (key := brand_key(name)) in candidates}
@@ -37,9 +41,7 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
     conn.execute("DELETE FROM smart_list_items WHERE user_id = %s AND key = ANY(%s)", (user_id, keys))
     # The receipt has the real date and quantity: it replaces the checks made around that purchase.
     conn.execute(
-        """DELETE FROM smart_list_checks WHERE user_id = %s AND key = ANY(%s)
-             AND (checked_at AT TIME ZONE 'America/Sao_Paulo')
-                 BETWEEN %s - interval '3 days' AND %s + interval '1 day'""",
+        f"DELETE FROM smart_list_checks WHERE user_id = %s AND key = ANY(%s) AND {_NEARBY}",
         (user_id, keys, bought_at, bought_at),
     )
 

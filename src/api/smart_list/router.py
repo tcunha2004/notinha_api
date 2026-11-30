@@ -82,8 +82,10 @@ def get_smart_list(user_id: User):
 
 
 def _require_item(conn: psycopg.Connection, item_id: UUID, user_id: str) -> None:
+    """404 unless the item is the user's. Locks it until commit, so two requests for the same item
+    run one after the other (otherwise both would insert a check: a double purchase)."""
     if not conn.execute(
-        "SELECT 1 FROM smart_list_items WHERE id = %s AND user_id = %s", (item_id, user_id)
+        "SELECT 1 FROM smart_list_items WHERE id = %s AND user_id = %s FOR UPDATE", (item_id, user_id)
     ).fetchone():
         raise HTTPException(status_code=404, detail="Item not found")
 

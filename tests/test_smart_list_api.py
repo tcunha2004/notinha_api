@@ -1,5 +1,6 @@
 """Smart list routes against the real Postgres."""
 
+import threading
 from datetime import datetime, timedelta
 
 import psycopg
@@ -103,3 +104,16 @@ def test_progress_counts_distinct_days_of_the_most_bought_item(logged):
 
 def test_requires_login(client):
     assert client.get("/smart_list").status_code == 401
+
+
+def test_two_check_requests_at_the_same_time_make_one_check(logged):
+    client, user_id = logged
+    item_id, _ = add_item(user_id)
+    with psycopg.connect(DATABASE_URL) as other:  # the first request, still not committed
+        other.execute("SELECT 1 FROM smart_list_items WHERE id = %s FOR UPDATE", (item_id,))
+        other.execute("INSERT INTO smart_list_checks (user_id, key) VALUES (%s, 'leite integral')", (user_id,))
+        second = threading.Thread(target=client.post, args=(f"/smart_list/items/{item_id}/check",))
+        second.start()
+        second.join(timeout=1)  # it has to wait for the first one
+    second.join(timeout=5)
+    assert len(q("SELECT 1 FROM smart_list_checks WHERE user_id = %s", user_id)) == 1

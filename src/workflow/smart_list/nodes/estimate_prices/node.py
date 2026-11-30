@@ -1,7 +1,18 @@
 from datetime import timedelta
 
 from workflow.smart_list.cycles import item_cost, measure
-from workflow.smart_list.state import GraphState
+from workflow.smart_list.state import GraphState, Line, ListItem
+
+
+def _cost(line: Line, item: ListItem) -> float:
+    """The typical quantity at this line's price: per g/ml/un when comparable, else per printed unit."""
+    total: float = line.total_amount  # type: ignore[assignment]  # filtered by the caller
+    f = item.forecast
+    if f.typical_amount:
+        amount = measure(line.quantity, line.unit, line.package_size, line.package_unit)
+        return item_cost(total, amount, f.typical_amount, f.measure)
+    amount = (line.quantity, line.unit or "UN") if line.quantity else None
+    return item_cost(total, amount, item.typical_quantity, item.typical_unit)
 
 
 def node_estimate_prices(state: GraphState) -> dict:
@@ -17,11 +28,5 @@ def node_estimate_prices(state: GraphState) -> dict:
     for item in state["items"]:  # type: ignore[typeddict-item]
         for store_id in stores:
             if line := latest.get((item.key, store_id)):
-                cost = item_cost(
-                    line.total_amount,  # type: ignore[arg-type]
-                    measure(line.quantity, line.unit, line.package_size, line.package_unit),
-                    item.forecast.typical_amount,
-                    item.forecast.measure,
-                )
-                item.prices[store_id] = round(cost, 2)
+                item.prices[store_id] = round(_cost(line, item), 2)
     return {"items": state["items"]}  # type: ignore[typeddict-item]

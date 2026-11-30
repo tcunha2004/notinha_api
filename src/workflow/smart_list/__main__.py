@@ -18,8 +18,12 @@ def brasilia_today() -> date:
 
 
 def user_ids() -> list[str]:
+    """Users with purchases, plus those with a list: it must be emptied if they deleted everything."""
     with psycopg.connect(DATABASE_URL) as conn:
-        return [u for (u,) in conn.execute("SELECT DISTINCT user_id::text FROM purchases")]
+        rows = conn.execute(
+            "SELECT user_id::text FROM purchases UNION SELECT user_id::text FROM smart_list_items"
+        )
+        return [u for (u,) in rows]
 
 
 def run_all(today: date | None = None) -> int:

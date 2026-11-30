@@ -57,7 +57,12 @@ Run it by hand (uses `DATABASE_URL` from `.env`):
 PYTHONPATH=src uv run python -m workflow.smart_list
 ```
 
-It needs the `smart_list_*` tables of `db/schema.sql`, which only runs on an empty Postgres volume.
+It needs the tables and the column added to `db/schema.sql`, which only runs on an empty Postgres
+volume. To keep the data of an existing database, apply just the new part (from the parent folder):
+
+```bash
+docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_smart_list.sql
+```
 
 ### Deploy (AWS Lambda + EventBridge)
 

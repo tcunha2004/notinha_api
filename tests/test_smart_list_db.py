@@ -10,7 +10,9 @@ from api.config.config import DATABASE_URL
 from workflow.extraction.nodes.extract.models import ExtractionOutput, Item, Product, Purchase, Store
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.state import MediaType, SaveStatus
+from workflow.smart_list.__main__ import user_ids
 from workflow.smart_list.graph import Graph
+from workflow.smart_list.nodes.load_history.node import node_load_history
 
 TODAY = date(2026, 11, 15)
 CNPJ = random_cnpj()
@@ -71,3 +73,20 @@ def test_run_drops_items_that_are_no_longer_due():
     Graph().compiler.invoke({"user_id": user_id, "today": TODAY})
 
     assert rows("SELECT 1 FROM smart_list_items WHERE user_id = %s", user_id) == []
+
+
+def test_history_ignores_checks_older_than_a_year():
+    user_id = new_user()
+    rows("""INSERT INTO smart_list_checks (user_id, key, checked_at) VALUES
+            (%s, 'cafe', '2025-10-01 12:00+00'), (%s, 'cafe', '2026-11-01 12:00+00') RETURNING id""",
+         user_id, user_id)
+    checks = node_load_history({"user_id": user_id, "today": TODAY})["checks"]
+    assert [c.at.date() for c in checks] == [date(2026, 11, 1)]
+
+
+def test_daily_run_includes_a_user_who_deleted_every_receipt():
+    user_id = new_user()
+    rows("""INSERT INTO smart_list_items (user_id, key, name, typical_quantity, typical_unit,
+                interval_days, last_bought_at, urgency)
+            VALUES (%s, 'cafe', 'Café', 1, 'UN', 7, '2026-11-01', 1) RETURNING id""", user_id)
+    assert user_id in [str(u) for u in user_ids()]

@@ -24,8 +24,8 @@ def node_load_history(state: GraphState) -> dict:
         ).fetchall()
         checks = conn.execute(
             """SELECT key, checked_at AT TIME ZONE 'America/Sao_Paulo', amount::float8, measure
-               FROM smart_list_checks WHERE user_id = %s""",
-            (state["user_id"],),
+               FROM smart_list_checks WHERE user_id = %s AND checked_at >= %s::date - 365""",
+            args,
         ).fetchall()
         days = conn.execute(
             f"""SELECT DISTINCT ({_WHEN})::date FROM purchases p

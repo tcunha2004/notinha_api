@@ -53,3 +53,14 @@ def test_prices_use_latest_line_per_store_and_skip_unreadable_or_storeless():
     [item] = out["items"]
     assert item.typical_quantity == 6  # per purchase, not per line
     assert item.prices == {"s1": 33.0}  # s2 had no readable total; the storeless line is ignored
+
+
+def test_price_per_printed_unit_when_the_quantity_is_not_comparable():
+    # PCT says nothing in g/ml/un: 3 PCT for 15 is 5 each, and the user usually takes 3.
+    def pct(day, store, qty, total):
+        return line(day, store=store, qty=qty, total=total, unit="PCT", size=None, pkg=None)
+
+    lines = [pct(1, "s1", 3, 15.0), pct(8, "s1", 3, 15.0), pct(15, "s2", 1, 6.0)]
+    [item] = node_estimate_prices(run(lines, stores=("s1", "s2")))["items"]
+    assert item.typical_quantity == 3
+    assert item.prices == {"s1": 15.0, "s2": 18.0}
