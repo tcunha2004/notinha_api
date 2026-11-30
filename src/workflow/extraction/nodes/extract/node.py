@@ -1,13 +1,13 @@
 import base64
 from typing import Literal
 
-from agent.config import LLM
-from agent.extraction.nodes.extract.models import ExtractionResponse
-from agent.extraction.nodes.extract.prompts import (
+from workflow.config import LLM
+from workflow.extraction.nodes.extract.models import ExtractionResponse
+from workflow.extraction.nodes.extract.prompts import (
     extract_system_prompt,
     extract_user_prompt,
 )
-from agent.extraction.state import GraphState, SaveStatus
+from workflow.extraction.state import GraphState, SaveStatus
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.types import Command
 

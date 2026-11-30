@@ -2,7 +2,7 @@ from enum import StrEnum
 from typing import NotRequired, TypedDict
 from uuid import UUID
 
-from agent.extraction.nodes.extract.models import ExtractionOutput
+from workflow.extraction.nodes.extract.models import ExtractionOutput
 
 
 class MediaType(StrEnum):

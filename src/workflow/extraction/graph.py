@@ -1,9 +1,9 @@
 from langgraph.graph import END, START, StateGraph
 
-from agent.extraction.nodes.extract.node import node_extract_data
-from agent.extraction.nodes.save.node import node_save
-from agent.extraction.nodes.store_logo.node import node_store_logo
-from agent.extraction.state import GraphState
+from workflow.extraction.nodes.extract.node import node_extract_data
+from workflow.extraction.nodes.save.node import node_save
+from workflow.extraction.nodes.store_logo.node import node_store_logo
+from workflow.extraction.state import GraphState
 
 
 class Graph:

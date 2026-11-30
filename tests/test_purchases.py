@@ -11,8 +11,8 @@ from test_save_node import (  # importing it also skips this file when Postgres 
     state,
 )
 
-from agent.extraction.nodes.extract.models import Purchase
-from agent.extraction.nodes.save import node as save_node
+from workflow.extraction.nodes.extract.models import Purchase
+from workflow.extraction.nodes.save import node as save_node
 from api.purchases import router as purchases_api
 from api.auth import upsert_user  # bound before conftest's in-memory patch
 from api.config.config import DATABASE_URL

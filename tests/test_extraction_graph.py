@@ -2,15 +2,15 @@ from uuid import uuid4
 
 import pytest
 
-from agent.extraction import graph as graph_module
-from agent.extraction.graph import Graph
-from agent.extraction.nodes.extract import node as extract_node
-from agent.extraction.nodes.extract.models import (
+from workflow.extraction import graph as graph_module
+from workflow.extraction.graph import Graph
+from workflow.extraction.nodes.extract import node as extract_node
+from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
     ExtractionResponse,
     Store,
 )
-from agent.extraction.state import GraphState, MediaType, SaveStatus
+from workflow.extraction.state import GraphState, MediaType, SaveStatus
 
 FULL = ExtractionOutput(store=Store(name="Mercado", id="1", address="Rua A"))
 PARTIAL = ExtractionOutput(store=Store(name="Mercado"))

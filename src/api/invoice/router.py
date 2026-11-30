@@ -2,10 +2,10 @@ import asyncio
 from typing import Annotated
 from uuid import uuid4
 
-from agent.extraction.graph import Graph
-from agent.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
-from agent.extraction.nodes.save.node import DuplicatePurchase
-from agent.extraction.state import MediaType
+from workflow.extraction.graph import Graph
+from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
+from workflow.extraction.nodes.save.node import DuplicatePurchase
+from workflow.extraction.state import MediaType
 from fastapi import (
     APIRouter,
     BackgroundTasks,

@@ -4,7 +4,7 @@ import re
 import httpx
 import psycopg
 
-from agent.extraction.state import GraphState
+from workflow.extraction.state import GraphState
 from api.config.config import DATABASE_URL, TAVILY_API_KEY
 
 log = logging.getLogger(__name__)

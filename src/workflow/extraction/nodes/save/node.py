@@ -4,8 +4,8 @@ from uuid import UUID
 
 import boto3
 import psycopg
-from agent.extraction.nodes.extract.models import Item
-from agent.extraction.state import GraphState
+from workflow.extraction.nodes.extract.models import Item
+from workflow.extraction.state import GraphState
 from api.config.config import AWS_REGION, DATABASE_URL, S3_BUCKET_NAME
 
 s3 = boto3.client("s3", region_name=AWS_REGION)

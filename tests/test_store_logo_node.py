@@ -1,7 +1,7 @@
 import httpx
 
-from agent.extraction.nodes.extract.models import ExtractionOutput, Store
-from agent.extraction.nodes.store_logo import node as logo_node
+from workflow.extraction.nodes.extract.models import ExtractionOutput, Store
+from workflow.extraction.nodes.store_logo import node as logo_node
 
 
 class FakeResponse:

@@ -11,10 +11,10 @@ from fastapi import BackgroundTasks, HTTPException, UploadFile
 from langgraph.types import Command
 from starlette.datastructures import Headers
 
-from agent.extraction import graph as graph_module
-from agent.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
-from agent.extraction.nodes.save.node import DuplicatePurchase
-from agent.extraction.state import SaveStatus
+from workflow.extraction import graph as graph_module
+from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
+from workflow.extraction.nodes.save.node import DuplicatePurchase
+from workflow.extraction.state import SaveStatus
 from api.invoice import router as invoice_router
 
 
