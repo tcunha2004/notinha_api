@@ -35,7 +35,7 @@ _ITEMS_SQL = f"""
            COALESCE(i.quantity, 0)::float8 AS quantity, COALESCE(i.unit, 'UN') AS unit,
            COALESCE(i.unit_price, 0)::float8 AS unit_price, i.discount::float8 AS discount,
            COALESCE(i.total_amount, 0)::float8 AS total_amount, {_FLAGGED} AS flagged,
-           i.category::text AS category,
+           i.category::text AS category, i.smart_list_hit,
            prev.unit_price::float8 AS previous_unit_price,
            pr.id AS product_id, pr.name AS product_name,
            b.name AS product_brand, b.logo AS product_brand_logo,

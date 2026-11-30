@@ -52,6 +52,7 @@ def test_get_purchase_with_store_and_ordered_items(saved):
     assert [i["raw_description"] for i in body["items"]] == ["ARROZ", "BANANA"]
     # BANANA has no unit price: it gets flagged for a look; ARROZ (2 × 3.50 = 7.00) doesn't.
     assert [i["flagged"] for i in body["items"]] == [False, True]
+    assert [i["smart_list_hit"] for i in body["items"]] == [False, False]
     assert client.get("/purchases").json()[0]["id"] == pid
 
 
