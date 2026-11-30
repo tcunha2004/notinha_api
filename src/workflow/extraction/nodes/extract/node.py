@@ -1,7 +1,7 @@
 import base64
 from typing import Literal
 
-from agent.extraction.config import LLM
+from agent.config import LLM
 from agent.extraction.nodes.extract.models import ExtractionResponse
 from agent.extraction.nodes.extract.prompts import (
     extract_system_prompt,

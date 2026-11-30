@@ -2,7 +2,6 @@ import logging
 
 import httpx
 import psycopg
-
 from agent.extraction.nodes.store_logo.node import search_logo
 from api.config.config import DATABASE_URL, TAVILY_API_KEY
 
@@ -31,5 +30,6 @@ def fill_brand_logos(limit: int = 20) -> None:
                 log.exception("Brand logo search failed for %s", name)
                 continue  # searched_at stays NULL: tried again next round
             conn.execute(
-                "UPDATE brands SET logo = %s, searched_at = now() WHERE id = %s", (logo, brand_id)
+                "UPDATE brands SET logo = %s, searched_at = now() WHERE id = %s",
+                (logo, brand_id),
             )

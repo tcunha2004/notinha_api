@@ -2,7 +2,6 @@ import asyncio
 from typing import Annotated
 from uuid import uuid4
 
-from agent.background.brand_logo import fill_brand_logos
 from agent.extraction.graph import Graph
 from agent.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
 from agent.extraction.nodes.save.node import DuplicatePurchase
@@ -17,6 +16,7 @@ from fastapi import (
 )
 
 from api.auth import current_user_id
+from api.background.brand_logo import fill_brand_logos
 
 router = APIRouter(prefix="/invoice", tags=["invoice"])
 
