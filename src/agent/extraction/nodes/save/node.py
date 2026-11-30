@@ -154,8 +154,9 @@ def node_save(state: GraphState) -> dict:
         for i in data.items:
             conn.execute(
                 """INSERT INTO purchase_items (purchase_id, raw_description, code, quantity,
-                                               unit, unit_price, discount, total_amount, product_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                               unit, unit_price, discount, total_amount, category,
+                                               product_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (
                     purchase_id,
                     i.raw_description,
@@ -165,6 +166,7 @@ def node_save(state: GraphState) -> dict:
                     i.unit_price,
                     i.discount,
                     i.total_amount,
+                    i.category,
                     find_or_create_product(conn, state["user_id"], store_id, i),
                 ),
             )

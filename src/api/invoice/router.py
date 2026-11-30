@@ -2,13 +2,20 @@ import asyncio
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile
-
-from agent.brand_logo import fill_brand_logos
+from agent.background.brand_logo import fill_brand_logos
 from agent.extraction.graph import Graph
 from agent.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
 from agent.extraction.nodes.save.node import DuplicatePurchase
 from agent.extraction.state import MediaType
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    UploadFile,
+)
+
 from api.auth import current_user_id
 
 router = APIRouter(prefix="/invoice", tags=["invoice"])

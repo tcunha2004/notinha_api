@@ -6,7 +6,7 @@ import httpx
 import psycopg
 import pytest
 
-from agent import brand_logo
+from agent.background import brand_logo
 from api.config.config import DATABASE_URL
 
 try:

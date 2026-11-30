@@ -47,6 +47,7 @@ DATA = ExtractionOutput(
             unit="UN",
             unit_price=3.5,
             total_amount=7,
+            category="MERCEARIA",
         ),
         Item(raw_description="BANANA", quantity=0.535, unit="KG", total_amount=5.9),
     ],
@@ -117,9 +118,12 @@ def test_saves_purchase_items_and_image(monkeypatch):
     )
     assert (str(total), status) == ("12.9", "ok")
     assert s3.keys == [key] == [f"{user_id}/{s['uuid']}.jpg"]
-    assert row(
-        "SELECT count(*) FROM purchase_items WHERE purchase_id = %s", s["uuid"]
-    ) == (2,)
+    with psycopg.connect(DATABASE_URL) as conn:
+        categories = conn.execute(
+            "SELECT category FROM purchase_items WHERE purchase_id = %s ORDER BY position",
+            (s["uuid"],),
+        ).fetchall()
+    assert categories == [("MERCEARIA",), (None,)]
 
     # Same store, another time: store reused, not duplicated.
     later = DATA.model_copy(
