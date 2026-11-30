@@ -22,6 +22,14 @@ CREATE TABLE stores (
 -- Same values as PaymentMethod in src/agent/extraction/nodes/extract/models.py
 CREATE TYPE payment_method AS ENUM ('DÉBITO', 'CRÉDITO', 'PIX', 'DINHEIRO');
 
+-- Same values as ItemCategory in src/agent/extraction/nodes/extract/models.py
+CREATE TYPE item_category AS ENUM (
+    'HORTIFRUTI', 'CARNES', 'PEIXES E FRUTOS DO MAR', 'FRIOS', 'LATICÍNIOS', 'PADARIA',
+    'MERCEARIA', 'MATINAIS', 'BISCOITOS E SNACKS', 'DOCES', 'CONGELADOS', 'BEBIDAS',
+    'BEBIDAS ALCOÓLICAS', 'LIMPEZA', 'HIGIENE PESSOAL', 'BEBÊ', 'PET', 'BAZAR',
+    'MEDICAMENTOS', 'VITAMINAS E SUPLEMENTOS', 'SAÚDE', 'BELEZA', 'OUTROS'
+);
+
 -- Nullable columns: a "needs_review" purchase may come from a partial extraction.
 CREATE TABLE purchases (
     id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -72,6 +80,7 @@ CREATE TABLE purchase_items (
     unit_price      numeric,
     discount        numeric NOT NULL DEFAULT 0,
     total_amount    numeric,
+    category        item_category,  -- NULL = not categorized (LLM unsure, or added by hand)
     product_id      uuid REFERENCES products (id)  -- its name is the item's name; NULL = not identified
 );
 CREATE INDEX ON purchase_items (purchase_id);

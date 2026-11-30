@@ -53,6 +53,26 @@ def find_or_create_product(
     return upsert_product(conn, p.name, p.brand, p.package_size, p.package_unit)
 
 
+def remembered_category(
+    conn: psycopg.Connection, user_id: str, product_id: UUID | None
+) -> str | None:
+    """The category of this user's latest line with this product, so a fix carries to the next receipts.
+    None for an unidentified product or one they never had categorized."""
+    # ponytail: "latest" is insertion order (position). Fixing an OLD receipt loses to a newer line
+    # of the same product; add category_edited_at (or propagate the fix) if that bites.
+    if product_id is None:
+        return None
+    row = conn.execute(
+        """SELECT pi.category::text FROM purchase_items pi
+           JOIN purchases p ON p.id = pi.purchase_id
+           WHERE p.user_id = %s AND pi.product_id = %s AND pi.category IS NOT NULL
+           ORDER BY pi.position DESC
+           LIMIT 1""",
+        (user_id, product_id),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def brand_key(name: str) -> str:
     """What makes two spellings the same brand: "Pilão", " PILAO " and "pilão" → "pilao"."""
     decomposed = unicodedata.normalize("NFKD", name)
@@ -152,10 +172,13 @@ def node_save(state: GraphState) -> dict:
         )
         # One by one (not executemany): each line can find the product of the lines saved before it.
         for i in data.items:
+            product_id = find_or_create_product(conn, state["user_id"], store_id, i)
+            category = remembered_category(conn, state["user_id"], product_id) or i.category
             conn.execute(
                 """INSERT INTO purchase_items (purchase_id, raw_description, code, quantity,
-                                               unit, unit_price, discount, total_amount, product_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                               unit, unit_price, discount, total_amount, category,
+                                               product_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (
                     purchase_id,
                     i.raw_description,
@@ -165,7 +188,8 @@ def node_save(state: GraphState) -> dict:
                     i.unit_price,
                     i.discount,
                     i.total_amount,
-                    find_or_create_product(conn, state["user_id"], store_id, i),
+                    category,
+                    product_id,
                 ),
             )
 

@@ -47,6 +47,7 @@ DATA = ExtractionOutput(
             unit="UN",
             unit_price=3.5,
             total_amount=7,
+            category="MERCEARIA",
         ),
         Item(raw_description="BANANA", quantity=0.535, unit="KG", total_amount=5.9),
     ],
@@ -117,9 +118,12 @@ def test_saves_purchase_items_and_image(monkeypatch):
     )
     assert (str(total), status) == ("12.9", "ok")
     assert s3.keys == [key] == [f"{user_id}/{s['uuid']}.jpg"]
-    assert row(
-        "SELECT count(*) FROM purchase_items WHERE purchase_id = %s", s["uuid"]
-    ) == (2,)
+    with psycopg.connect(DATABASE_URL) as conn:
+        categories = conn.execute(
+            "SELECT category FROM purchase_items WHERE purchase_id = %s ORDER BY position",
+            (s["uuid"],),
+        ).fetchall()
+    assert categories == [("MERCEARIA",), (None,)]
 
     # Same store, another time: store reused, not duplicated.
     later = DATA.model_copy(
@@ -242,6 +246,41 @@ def test_a_users_rename_follows_the_code_only_for_them(monkeypatch):
 
     assert save(ana, 11)[1] == renamed  # type: ignore[index]  # her next receipt follows her rename
     assert save(bia, 11)[1] == product_id  # type: ignore[index]  # Bia gets the LLM's product
+
+
+def test_a_users_category_fix_follows_the_product_only_for_them(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    name = f"Sorvete {uuid4()}"  # unique per run: the products table outlives the tests
+
+    def save(user_id, hour, category):
+        s = state(user_id)
+        s["data"] = DATA.model_copy(
+            update={
+                "store": Store(name="Mercado", id=random_cnpj()),
+                "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
+                "items": [
+                    Item(raw_description="SORVETE", product=Product(name=name), category=category),
+                    Item(raw_description="XPTO", category="BAZAR"),  # no product: LLM's category stays
+                ],
+            }
+        )
+        save_node.node_save(s)
+        with psycopg.connect(DATABASE_URL) as conn:
+            return conn.execute(
+                "SELECT id, category::text FROM purchase_items WHERE purchase_id = %s ORDER BY position",
+                (s["uuid"],),
+            ).fetchall()
+
+    ana, bia = new_user(), new_user()
+    [(item_id, first), (_, other)] = save(ana, 10, "LATICÍNIOS")
+    assert (first, other) == ("LATICÍNIOS", "BAZAR")
+
+    # Ana fixes the category (what PATCH /items does).
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("UPDATE purchase_items SET category = 'DOCES' WHERE id = %s", (item_id,))
+
+    assert [c for _, c in save(ana, 11, "LATICÍNIOS")] == ["DOCES", "BAZAR"]  # her fix wins
+    assert [c for _, c in save(bia, 11, "LATICÍNIOS")] == ["LATICÍNIOS", "BAZAR"]  # Bia gets the LLM's
 
 
 def test_brand_key_ignores_case_accents_and_spaces():

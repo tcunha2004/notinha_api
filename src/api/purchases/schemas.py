@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from agent.extraction.nodes.extract.models import ItemCategory
+
 # Stripped before the length check, so "   " is rejected instead of saved as "".
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
@@ -28,6 +30,8 @@ class ItemIn(BaseModel):
 
     # The product picked in the edit sheet; None leaves the item unidentified.
     product_id: UUID | None = None
+    # The sheet always sends the current one: omitted means "uncategorized".
+    category: ItemCategory | None = None
     # "Criar novo produto": created on save (or the identical one found) and linked; wins over product_id.
     new_product: NewProductIn | None = None
     quantity: float = Field(gt=0, le=100_000)

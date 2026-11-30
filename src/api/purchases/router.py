@@ -35,6 +35,7 @@ _ITEMS_SQL = f"""
            COALESCE(i.quantity, 0)::float8 AS quantity, COALESCE(i.unit, 'UN') AS unit,
            COALESCE(i.unit_price, 0)::float8 AS unit_price, i.discount::float8 AS discount,
            COALESCE(i.total_amount, 0)::float8 AS total_amount, {_FLAGGED} AS flagged,
+           i.category::text AS category,
            prev.unit_price::float8 AS previous_unit_price,
            pr.id AS product_id, pr.name AS product_name,
            b.name AS product_brand, b.logo AS product_brand_logo,
@@ -165,16 +166,16 @@ def _product_id(conn: psycopg.Connection, body: ItemIn) -> UUID | None:
 
 @router.patch("/{purchase_id}/items/{item_id}")
 def update_item(purchase_id: UUID, item_id: UUID, body: ItemIn, user_id: User):
-    """Saves the correction (numbers and linked product) and re-checks the purchase total.
+    """Saves the correction (numbers, category and linked product) and re-checks the purchase total.
     Returns the updated purchase. raw_description, what the receipt says, is never touched."""
     with psycopg.connect(DATABASE_URL) as conn:
         updated = conn.execute(
             """UPDATE purchase_items i
-               SET product_id = %s, quantity = %s, unit = %s, unit_price = %s,
+               SET product_id = %s, category = %s, quantity = %s, unit = %s, unit_price = %s,
                    discount = %s, total_amount = %s
                FROM purchases p
                WHERE i.id = %s AND i.purchase_id = p.id AND p.id = %s AND p.user_id = %s""",
-            (_product_id(conn, body), *body.values(), item_id, purchase_id, user_id),
+            (_product_id(conn, body), body.category, *body.values(), item_id, purchase_id, user_id),
         ).rowcount
         if not updated:  # the 404 rolls back a product created above
             raise HTTPException(status_code=404, detail="Item not found")
@@ -191,9 +192,10 @@ def add_item(purchase_id: UUID, body: ItemIn, user_id: User):
     with psycopg.connect(DATABASE_URL) as conn:
         inserted = conn.execute(
             """INSERT INTO purchase_items
-                   (purchase_id, product_id, quantity, unit, unit_price, discount, total_amount)
-               SELECT id, %s, %s, %s, %s, %s, %s FROM purchases WHERE id = %s AND user_id = %s""",
-            (_product_id(conn, body), *body.values(), purchase_id, user_id),
+                   (purchase_id, product_id, category, quantity, unit, unit_price, discount,
+                    total_amount)
+               SELECT id, %s, %s, %s, %s, %s, %s, %s FROM purchases WHERE id = %s AND user_id = %s""",
+            (_product_id(conn, body), body.category, *body.values(), purchase_id, user_id),
         ).rowcount
         if not inserted:  # the 404 rolls back a product created above
             raise HTTPException(status_code=404, detail="Purchase not found")

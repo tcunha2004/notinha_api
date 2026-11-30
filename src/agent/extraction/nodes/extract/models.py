@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field, field_validator
 
 class Product(BaseModel):
     """Standardized identity of the item, the same across stores.
-    e.g. 'CAFE PILAO 2KG' -> name='Café', brand='Pilão', package_size=2000, package_unit='g'"""
+    e.g. 'CAFE PILAO 2KG' -> name='Café', brand='Pilão', package_size=2000, package_unit='g'
+    """
 
     name: str | None = Field(
         default=None,
@@ -41,6 +42,39 @@ class Product(BaseModel):
     )
 
 
+class ItemCategory(StrEnum):
+    """The category an item can have"""
+
+    # Food (supermarket sections + IBGE/IPCA "alimentação no domicílio" subgroups)
+    HORTIFRUTI = "HORTIFRUTI"  # frutas, legumes, verduras, ovos
+    CARNES = "CARNES"  # bovina, suína, aves, linguiça fresca
+    PEIXES = "PEIXES E FRUTOS DO MAR"
+    FRIOS = "FRIOS"  # presunto, mortadela, salame, peito de peru
+    LATICINIOS = "LATICÍNIOS"  # leite, iogurte, queijo, manteiga, requeijão
+    PADARIA = "PADARIA"  # pães, bolos, torradas
+    MERCEARIA = "MERCEARIA"  # arroz, feijão, massas, farinha, açúcar, óleo, enlatados, molhos, temperos
+    MATINAIS = "MATINAIS"  # café, chá, achocolatado, cereal matinal
+    BISCOITOS_E_SNACKS = "BISCOITOS E SNACKS"  # biscoitos, salgadinhos, amendoim
+    DOCES = "DOCES"  # chocolate, balas, sobremesas, sorvete
+    CONGELADOS = "CONGELADOS"  # pratos prontos, pizza, hambúrguer, batata congelada
+    BEBIDAS = "BEBIDAS"  # água, refrigerante, suco, energético
+    BEBIDAS_ALCOOLICAS = "BEBIDAS ALCOÓLICAS"  # cerveja, vinho, destilados
+    # Non-food (supermarket)
+    LIMPEZA = (
+        "LIMPEZA"  # detergente, sabão em pó, amaciante, desinfetante, saco de lixo
+    )
+    HIGIENE = "HIGIENE PESSOAL"  # sabonete, shampoo, pasta de dente, desodorante, papel higiênico, absorvente
+    BEBE = "BEBÊ"  # fraldas, lenço umedecido, fórmula infantil, papinha
+    PET = "PET"  # ração, petiscos, areia
+    BAZAR = "BAZAR"  # utensílios, descartáveis, pilhas, lâmpadas, carvão
+    # Pharmacy
+    MEDICAMENTOS = "MEDICAMENTOS"  # com ou sem receita
+    SUPLEMENTOS = "VITAMINAS E SUPLEMENTOS"  # vitaminas, whey, colágeno
+    SAUDE = "SAÚDE"  # curativos, testes, termômetro, preservativos
+    BELEZA = "BELEZA"  # maquiagem, perfume, esmalte, dermocosméticos, protetor solar
+    OUTROS = "OUTROS"  # sacola plástica, anything that fits nowhere else
+
+
 class Item(BaseModel):
     """One item line of the invoice"""
 
@@ -63,7 +97,14 @@ class Item(BaseModel):
     total_amount: float | None = Field(
         default=None, description="Line total ('Vl. Total')"
     )
-
+    category: ItemCategory | None = Field(
+        default=None,
+        description=(
+            "Category of the item. Use OUTROS only when no other fits. "
+            "e.g. ovos -> HORTIFRUTI, linguiça -> CARNES, sorvete -> DOCES, café -> MATINAIS, "
+            "fórmula infantil -> BEBÊ, protetor solar -> BELEZA, sacola -> OUTROS"
+        ),
+    )
     product: Product | None = Field(
         default=None,
         description="Standardized product interpreted from raw_description",
@@ -79,11 +120,14 @@ def _cnpj_check_digit(base: str) -> str:
 
 def format_cnpj(value: str) -> str | None:
     """'03821728000172' -> '03.821.728/0001-72'. Accepts the alphanumeric CNPJ too.
-    None when length or check digits are wrong (a misread): a wrong CNPJ would create a phantom store."""
+    None when length or check digits are wrong (a misread): a wrong CNPJ would create a phantom store.
+    """
     cnpj = re.sub(r"[^0-9A-Z]", "", value.upper())
     if not re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", cnpj):
         return None
-    if cnpj[12] != _cnpj_check_digit(cnpj[:12]) or cnpj[13] != _cnpj_check_digit(cnpj[:13]):
+    if cnpj[12] != _cnpj_check_digit(cnpj[:12]) or cnpj[13] != _cnpj_check_digit(
+        cnpj[:13]
+    ):
         return None
     return f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}"
 

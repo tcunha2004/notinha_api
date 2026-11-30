@@ -209,3 +209,35 @@ def test_product_brand_and_logo_come_from_brands(saved):
     assert (listed["brand"], listed["brand_logo"]) == (brand, "https://x.com/sitio.png")
     # Item without a product: still null, no crash on the join.
     assert client.get(f"/purchases/{pid}").json()["items"][0]["product"] is None
+
+
+def test_items_carry_their_category(saved):
+    client, pid = saved
+    items = client.get(f"/purchases/{pid}").json()["items"]
+    # DATA (test_save_node): ARROZ is MERCEARIA, BANANA has no category.
+    assert [i["category"] for i in items] == ["MERCEARIA", None]
+
+
+def test_editing_an_item_sets_its_category(saved):
+    client, pid = saved
+    item_id = client.get(f"/purchases/{pid}").json()["items"][1]["id"]
+    body = {"quantity": 0.535, "unit": "KG", "unit_price": 11.03, "category": "HORTIFRUTI"}
+    items = client.patch(f"/purchases/{pid}/items/{item_id}", json=body).json()["items"]
+    assert items[1]["category"] == "HORTIFRUTI"
+
+
+def test_adding_an_item_keeps_its_category(saved):
+    client, pid = saved
+    body = {
+        "new_product": {"name": f"Chocolate {uuid4()}"},
+        "quantity": 1, "unit": "UN", "unit_price": 5, "category": "DOCES",
+    }
+    items = client.post(f"/purchases/{pid}/items", json=body).json()["items"]
+    assert items[-1]["category"] == "DOCES"
+
+
+def test_unknown_category_is_rejected(saved):
+    client, pid = saved
+    item_id = client.get(f"/purchases/{pid}").json()["items"][0]["id"]
+    body = {"quantity": 2, "unit": "UN", "unit_price": 3.5, "category": "COMIDA"}
+    assert client.patch(f"/purchases/{pid}/items/{item_id}", json=body).status_code == 422
