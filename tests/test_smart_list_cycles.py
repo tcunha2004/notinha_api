@@ -103,3 +103,36 @@ def test_cheapest_only_among_stores_with_the_same_coverage():
     ranked, saving = rank_stores([StoreTotal("epa", 87.4, 7), StoreTotal("pharmacy", 9.9, 1)])
     assert (ranked[0].store_id, saving) == ("epa", None)
     assert rank_stores([]) == ([], None)
+
+
+def at(*days, amount=400, unit="g"):
+    return [Buy(day(n), amount, unit) for n in days]
+
+
+def test_a_pause_is_left_out_of_the_rhythm():
+    # Every 14 days, a 100-day pause, then bought again: back to the old rhythm, not diluted.
+    f = forecast(at(0, 14, 28, 42, 142))
+    assert (f.expected, f.interval_days) == (day(156), 14)
+
+
+def test_the_recent_rhythm_wins_after_a_habit_change():
+    weekly = list(range(0, 70, 7))  # 0..63, 9 gaps of 7
+    fortnightly = list(range(77, 176, 14))  # 77..175, then 8 gaps of 14 (63→77 included)
+    f = forecast(at(*weekly, *fortnightly, amount=6000, unit="ml"))
+    assert (f.expected, f.interval_days) == (day(189), 14)
+
+
+def test_an_irregular_item_is_not_predictable():
+    # Gaps 43, 20, 6, 7, 28, 44: stdev/mean = 0.62 > 0.4.
+    assert forecast(at(0, 43, 63, 69, 76, 104, 148)) is None
+
+
+def test_one_missed_receipt_is_still_regular():
+    # Weekly with one 14-day gap: stdev/mean = 0.32.
+    assert forecast(at(0, 7, 14, 28, 35, 42, 49, amount=6000, unit="ml")).expected == day(56)
+
+
+def test_rhythm_is_the_median_per_gap_so_one_odd_buy_does_not_move_it():
+    # 6 L each week, one 60 L misread in the middle: the median rate is still 6 L / 7 days.
+    f = forecast(milk((0, 6000), (7, 6000), (14, 60000), (21, 6000), (28, 6000)))
+    assert f.expected == day(35)
