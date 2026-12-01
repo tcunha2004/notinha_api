@@ -8,8 +8,11 @@ from workflow.extraction.nodes.extract import node as extract_node
 from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
     ExtractionResponse,
+    Item,
+    Product,
     Store,
 )
+from workflow.extraction.nodes.extract.prompts import extract_system_prompt
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
 
 FULL = ExtractionOutput(store=Store(name="Mercado", id="1", address="Rua A"))
@@ -96,3 +99,21 @@ def test_partial_until_limit_saves_review(monkeypatch):
 def test_smart_list_check_runs_after_save(monkeypatch):
     _, llm = run(monkeypatch, ExtractionResponse(data=FULL))
     assert len(llm.checks) == 1
+
+
+def test_extraction_schema_only_transcribes():
+    defs = ExtractionResponse.model_json_schema()["$defs"]
+    assert set(defs["TranscribedItem"]["properties"]) == {
+        "code", "raw_description", "quantity", "unit", "unit_price", "discount", "total_amount",
+    }
+    assert "Item" not in defs and "Product" not in defs and "ItemCategory" not in defs
+
+
+def test_extraction_output_keeps_interpreted_items():
+    item = Item(raw_description="CAFE", product=Product(name="Café"))
+    assert ExtractionOutput(items=[item]).items[0].product.name == "Café"  # type: ignore[attr-defined]
+
+
+def test_extract_prompt_has_no_interpretation():
+    assert "<product>" not in extract_system_prompt
+    assert "<category>" not in extract_system_prompt

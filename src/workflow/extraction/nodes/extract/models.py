@@ -2,6 +2,7 @@ import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -75,8 +76,8 @@ class ItemCategory(StrEnum):
     OUTROS = "OUTROS"  # sacola plástica, anything that fits nowhere else
 
 
-class Item(BaseModel):
-    """One item line of the invoice"""
+class TranscribedItem(BaseModel):
+    """One item line of the invoice, as printed"""
 
     code: str | None = Field(
         default=None, min_length=1, description="Item code ('Código'), as printed"
@@ -97,18 +98,15 @@ class Item(BaseModel):
     total_amount: float | None = Field(
         default=None, description="Line total ('Vl. Total')"
     )
-    category: ItemCategory | None = Field(
-        default=None,
-        description=(
-            "Category of the item. Use OUTROS only when no other fits. "
-            "e.g. ovos -> HORTIFRUTI, linguiça -> CARNES, sorvete -> DOCES, café -> MATINAIS, "
-            "fórmula infantil -> BEBÊ, protetor solar -> BELEZA, sacola -> OUTROS"
-        ),
-    )
-    product: Product | None = Field(
-        default=None,
-        description="Standardized product interpreted from raw_description",
-    )
+
+
+class Item(TranscribedItem):
+    """A receipt line after the lookup and interpret nodes. Not part of the extraction schema."""
+
+    category: ItemCategory | None = None
+    product: Product | None = None
+    product_id: UUID | None = None  # from the gtins cache: the product is already known
+    used_search: bool = False  # the product came from a web search result: it may enter the gtins cache
 
 
 def _cnpj_check_digit(base: str) -> str:
@@ -186,7 +184,7 @@ class ExtractionOutput(BaseModel):
     purchase: Purchase | None = Field(
         default=None, description="Purchase totals and payment info"
     )
-    items: list[Item] = Field(
+    items: list[TranscribedItem] = Field(
         default_factory=list, description="Every item line of the invoice"
     )
 
@@ -206,7 +204,7 @@ class ExtractionResponse(BaseModel):
         default=False,
         description=(
             "True when a value printed on the receipt could not be read (illegible, blurred or outside the photo). "
-            "Values the receipt doesn't print and 'product' fields don't count. False otherwise"
+            "Values the receipt doesn't print don't count. False otherwise"
         ),
     )
     data: ExtractionOutput | None = Field(
