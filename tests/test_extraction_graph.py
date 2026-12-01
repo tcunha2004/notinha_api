@@ -36,13 +36,19 @@ class FakeLLM:
 def run(monkeypatch, *responses):
     llm = FakeLLM(*responses)
     monkeypatch.setattr(extract_node, "LLM", llm)
-    monkeypatch.setattr(graph_module, "node_save", lambda state: {})  # no DB/S3 here
-    monkeypatch.setattr(
-        graph_module, "node_store_logo", lambda state: {}
-    )  # no web here
     llm.checks = []
+    llm.order = []
+
+    def record(name):
+        return lambda state: llm.order.append(name) or {}
+
+    monkeypatch.setattr(graph_module, "node_lookup", record("lookup"))
+    monkeypatch.setattr(graph_module, "node_interpret", record("interpret"))
+    monkeypatch.setattr(graph_module, "node_store_logo", record("store_logo"))
+    monkeypatch.setattr(graph_module, "node_save", record("save"))
     monkeypatch.setattr(
-        graph_module, "node_smart_list_check", lambda state: llm.checks.append(state["uuid"]) or {}
+        graph_module, "node_smart_list_check",
+        lambda state: llm.order.append("smart_list_check") or llm.checks.append(state["uuid"]) or {},
     )
     state: GraphState = {
         "uuid": uuid4(),
@@ -117,3 +123,13 @@ def test_extraction_output_keeps_interpreted_items():
 def test_extract_prompt_has_no_interpretation():
     assert "<product>" not in extract_system_prompt
     assert "<category>" not in extract_system_prompt
+
+
+def test_nodes_run_in_order(monkeypatch):
+    _, llm = run(monkeypatch, ExtractionResponse(data=FULL))
+    assert llm.order == ["lookup", "interpret", "store_logo", "save", "smart_list_check"]
+
+
+def test_retry_goes_back_to_extract_before_lookup(monkeypatch):
+    _, llm = run(monkeypatch, ExtractionResponse(missing=True, data=PARTIAL), ExtractionResponse(data=FULL))
+    assert (llm.calls, llm.order[0]) == (2, "lookup")

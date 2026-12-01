@@ -22,7 +22,7 @@ class InvalidInvoice(Exception):
     """The image is not a valid invoice from a supermarket/pharmacy"""
 
 
-def node_extract_data(state: GraphState) -> Command[Literal["extract", "store_logo"]]:
+def node_extract_data(state: GraphState) -> Command[Literal["extract", "lookup"]]:
     response: ExtractionResponse = LLM.with_structured_output(  # type: ignore
         ExtractionResponse
     ).invoke(
@@ -56,10 +56,10 @@ def node_extract_data(state: GraphState) -> Command[Literal["extract", "store_lo
                     "extraction_tries": tries,
                     "save_status": SaveStatus.REVIEW,
                 },
-                goto="store_logo",
+                goto="lookup",
             )
         return Command(update={"extraction_tries": tries}, goto="extract")
 
     return Command(
-        update={"data": response.data, "save_status": SaveStatus.OK}, goto="store_logo"  # type: ignore
+        update={"data": response.data, "save_status": SaveStatus.OK}, goto="lookup"  # type: ignore
     )
