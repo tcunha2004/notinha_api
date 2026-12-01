@@ -17,7 +17,7 @@ from workflow.extraction.nodes.extract.models import (
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.nodes.save.node import brand_key, upsert_brand, upsert_product
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
-from api.auth import load_user, upsert_user  # bound before conftest's in-memory patch
+from api.auth.auth import load_user, upsert_user  # bound before conftest's in-memory patch
 from api.config.config import DATABASE_URL
 
 try:

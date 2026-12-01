@@ -2,7 +2,7 @@ import fakeredis
 import psycopg
 import redis
 
-from api.auth import get_redis
+from api.auth.auth import get_redis
 from api.main import api
 
 
@@ -54,7 +54,7 @@ def test_postgres_down_returns_503(client, google_claims, monkeypatch):
     def down(_claims):
         raise psycopg.OperationalError("connection refused")
 
-    monkeypatch.setattr("api.auth.upsert_user", down)
+    monkeypatch.setattr("api.auth.auth.upsert_user", down)
     response = client.post("/auth/google", json={"credential": "valid-token"})
     assert response.status_code == 503
     assert "set-cookie" not in response.headers

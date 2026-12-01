@@ -10,7 +10,7 @@ import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 
-from api.auth import get_redis
+from api.auth.auth import get_redis
 from api.main import api
 
 
@@ -25,8 +25,8 @@ def users_db(monkeypatch):
         users[user_id] = {k: claims.get(k, "") for k in ("email", "name", "picture")}
         return user_id
 
-    monkeypatch.setattr("api.auth.upsert_user", upsert)
-    monkeypatch.setattr("api.auth.load_user", users.get)
+    monkeypatch.setattr("api.auth.auth.upsert_user", upsert)
+    monkeypatch.setattr("api.auth.auth.load_user", users.get)
     return users
 
 
@@ -58,5 +58,5 @@ def google_claims(monkeypatch):
         assert audience == "test-client-id"
         return claims
 
-    monkeypatch.setattr("api.auth.id_token.verify_oauth2_token", fake_verify)
+    monkeypatch.setattr("api.auth.auth.id_token.verify_oauth2_token", fake_verify)
     return claims
