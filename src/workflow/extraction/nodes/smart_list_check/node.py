@@ -5,6 +5,7 @@ import psycopg
 from api.config.config import DATABASE_URL
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.extraction.state import GraphState
+from workflow.smart_list.names import item_keys
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,12 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
             (user_id, user_id, bought_at, bought_at),
         )
     }
-    hits = {item_id: key for item_id, name in lines if (key := brand_key(name)) in candidates}
+    keys_of = item_keys(conn, user_id)
+    hits = {
+        item_id: key
+        for item_id, name in lines
+        if (key := keys_of.get(brand_key(name), brand_key(name))) in candidates
+    }
     if not hits:
         return
     keys = list(set(hits.values()))
