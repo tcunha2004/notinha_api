@@ -10,7 +10,7 @@ import psycopg
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from api.config.config import DATABASE_URL
-from workflow.config import LLM
+from workflow.config import GROUPING_LLM as LLM
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.nodes.group_names.models import GroupingResponse
 from workflow.smart_list.nodes.group_names.prompts import group_system_prompt, group_user_prompt
