@@ -118,3 +118,9 @@ def test_used_search_needs_search_results(monkeypatch, search_results):
 def test_prompt_asks_for_null_instead_of_empty_string():
     """An empty string fails validation and would lose the products of the whole receipt."""
     assert "never an empty string" in interpret_system_prompt
+
+
+def test_prompt_forbids_guessed_and_borrowed_brands():
+    """Without a search result the model made up brands, and copied them between lines."""
+    assert "never guess a brand" in interpret_system_prompt
+    assert "never take a brand or attribute from another item" in interpret_system_prompt

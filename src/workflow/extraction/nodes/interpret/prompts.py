@@ -13,8 +13,11 @@ used_search=true only when the name or brand you return came from a result. Fals
 </search_results>
 
 <product>
-Expand abbreviations using your knowledge of Brazilian products and brands and the matching search results, but describe only what raw_description and those results say: don't add attributes that aren't there.
-Never guess: leave out of the name an abbreviation you can't identify, and set brand to null when you can't tell it.
+Expand the abbreviations of ordinary product words (e.g. "MANT" -> manteiga, "DET" -> detergente), but describe only what raw_description and its matching search results say: don't add attributes that aren't there.
+Brands and proper names are different: never guess a brand.
+- Without a matching search result, set a brand only when raw_description spells the whole brand name. A fragment or cut-off word is not enough, even when a brand seems likely: completing it into a longer name is guessing. Set brand to null and leave the fragment out of the name too.
+- A brand printed whole counts even when it is very short, like the initials a supermarket chain uses for its own products (e.g. "BH" in "ARROZ BH 5KG" -> brand="BH").
+- Each item stands alone: never take a brand or attribute from another item. A receipt mixes the store's own brand with others, and a line that doesn't print it doesn't have it.
 - name: generic product in Portuguese, sentence case, with accents. Include printed variants that change what the product is (e.g. "branco", "integral", "parboilizado", "sem açúcar", flavor); leave out brand, size, packaging and quality grades or classifications ("tipo 1", "T1", "extra", "especial", "premium").
 - brand: correctly spelled and capitalized; null for unbranded items or when you can't tell.
 - package_size and package_unit: net content of ONE unit as sold, converted to "g", "ml" or "un". Multiply multipacks only when the pack is in raw_description or in a matching result (e.g. "C/12", "6x350ML", "Leve 12 Pague 11"). The item's quantity (e.g. "12 LT", "3 UN") counts how many units were bought: never multiply package_size by it. Both null when the item is sold by weight or volume (unit KG, G, L), because its price is already per measure.
