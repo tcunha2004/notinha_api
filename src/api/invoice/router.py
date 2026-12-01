@@ -15,7 +15,7 @@ from fastapi import (
     UploadFile,
 )
 
-from api.auth import current_user_id
+from notinha_api.src.api.auth.auth import current_user_id
 from api.background.brand_logo import fill_brand_logos
 
 router = APIRouter(prefix="/invoice", tags=["invoice"])

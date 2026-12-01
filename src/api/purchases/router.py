@@ -7,7 +7,7 @@ from fastapi.responses import RedirectResponse
 from psycopg.rows import dict_row
 
 from workflow.extraction.nodes.save.node import s3, upsert_product
-from api.auth import current_user_id
+from notinha_api.src.api.auth.auth import current_user_id
 from api.config.config import DATABASE_URL, S3_BUCKET_NAME
 from api.purchases.schemas import ItemIn, PurchaseIn
 

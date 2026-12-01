@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from api.auth import router as auth_router
+from notinha_api.src.api.auth.auth import router as auth_router
 from api.config.config import FRONTEND_ORIGIN
 from api.invoice.router import router as invoice_router
 from api.products.router import router as products_router
