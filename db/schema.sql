@@ -101,8 +101,8 @@ CREATE INDEX ON purchase_items (code);  -- store + code lookup in the save node
 CREATE TABLE smart_list_items (
     id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id          uuid NOT NULL REFERENCES users (id),
-    key              text NOT NULL,   -- product name normalized (brand_key): "leite integral"
-    name             text NOT NULL,   -- latest product name, for display
+    key              text NOT NULL,   -- item key (smart_list_names.item_key): "leite integral"
+    name             text NOT NULL,   -- item name, for display
     category         item_category,
     typical_quantity numeric NOT NULL,  -- median quantity per purchase, in typical_unit (as printed)
     typical_unit     text NOT NULL,     -- UN, KG, L... as printed
@@ -129,3 +129,13 @@ CREATE TABLE smart_list_checks (
     dismissed  boolean NOT NULL DEFAULT false   -- "Não tenho a nota"
 );
 CREATE INDEX ON smart_list_checks (user_id, key);
+
+-- Lista Inteligente: the item of the user's list each product name belongs to ("Café em pó" → "Café").
+-- Decided once per name by the LLM (workflow/smart_list/nodes/group_names) and kept.
+CREATE TABLE smart_list_names (
+    user_id   uuid NOT NULL REFERENCES users (id),
+    name_key  text NOT NULL,  -- product name normalized (brand_key)
+    item_key  text NOT NULL,  -- item name normalized (brand_key) = smart_list_items.key
+    item_name text NOT NULL,  -- item name for display
+    PRIMARY KEY (user_id, name_key)
+);
