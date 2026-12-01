@@ -1,9 +1,12 @@
 from uuid import uuid4
 
+import pytest
+
 from workflow.extraction.nodes.extract.models import ExtractionOutput, Item, ItemCategory, Product
 from workflow.extraction.nodes.interpret import node as interpret_node
 from workflow.extraction.nodes.interpret.models import Interpretation, InterpretationResponse
 from workflow.extraction.nodes.interpret.node import render_items
+from workflow.extraction.nodes.interpret.prompts import interpret_system_prompt
 
 SUBLIME = "7896061900167"
 PAPEL = Product(name="Papel higiênico folha dupla", brand="Sublime", package_size=12, package_unit="un")
@@ -44,7 +47,7 @@ def test_same_code_is_interpreted_once(monkeypatch):
         Interpretation(index=0, product=PAPEL, category=ItemCategory.HIGIENE, used_search=True),
         Interpretation(index=1, product=Product(name="Pão francês"), category=ItemCategory.PADARIA),
     ])
-    result, llm = run(monkeypatch, items, response)
+    result, llm = run(monkeypatch, items, response, {"07896061900167": [{"title": "Papel Sublime", "content": ""}]})
     text = llm.messages[0][1].content
     assert 'index="0"' in text and 'index="1"' in text and 'index="2"' not in text
     out = result["data"].items
@@ -102,3 +105,16 @@ def test_unknown_index_is_ignored_and_skipped_item_stays_empty(monkeypatch):
     ])
     result, _ = run(monkeypatch, items, response)
     assert [i.product and i.product.name for i in result["data"].items] == ["Pão", None]
+
+
+@pytest.mark.parametrize("search_results", [{}, {"07896061900167": []}])
+def test_used_search_needs_search_results(monkeypatch, search_results):
+    """No key or Tavily down: whatever the LLM says, a guess must not reach the shared cache."""
+    response = InterpretationResponse(items=[Interpretation(index=0, product=PAPEL, used_search=True)])
+    result, _ = run(monkeypatch, [Item(raw_description="P HIF", code=SUBLIME)], response, search_results)
+    assert result["data"].items[0].used_search is False
+
+
+def test_prompt_asks_for_null_instead_of_empty_string():
+    """An empty string fails validation and would lose the products of the whole receipt."""
+    assert "never an empty string" in interpret_system_prompt

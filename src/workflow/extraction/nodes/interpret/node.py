@@ -47,13 +47,14 @@ def node_interpret(state: GraphState) -> dict:
     keys = list(groups)  # the index the LLM sees is the position here
 
     entries = [(k, [items[p] for p in groups[k]]) for k in keys]
+    search_results = state.get("search_results", {})
     # Without products the receipt is still worth saving: a failed call never fails the upload.
     try:
         response = LLM.with_structured_output(InterpretationResponse).invoke(
             [
                 SystemMessage(content=interpret_system_prompt),
                 HumanMessage(
-                    content=interpret_user_prompt + render_items(entries, state.get("search_results", {}))
+                    content=interpret_user_prompt + render_items(entries, search_results)
                 ),
             ]
         )
@@ -68,7 +69,9 @@ def node_interpret(state: GraphState) -> dict:
     for r in response.items:  # type: ignore[union-attr]
         if 0 <= r.index < len(keys):
             for p in groups[keys[r.index]]:
+                # used_search opens the shared cache: the LLM can't claim it for an item it got no results for.
+                searched = bool(search_results.get(gtin_key(items[p].code)))  # type: ignore[arg-type]
                 updated[p] = items[p].model_copy(
-                    update={"product": r.product, "category": r.category, "used_search": r.used_search}
+                    update={"product": r.product, "category": r.category, "used_search": r.used_search and searched}
                 )
     return {"data": data.model_copy(update={"items": updated})}

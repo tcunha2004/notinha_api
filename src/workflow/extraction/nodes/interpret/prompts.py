@@ -36,6 +36,7 @@ Use OUTROS only for items that clearly fit no other category (e.g. plastic bag).
 </category>
 
 Return one entry per given item, with its index exactly as given.
+Use null for unknown values, never an empty string.
 """
 
 interpret_user_prompt = """

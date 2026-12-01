@@ -1,3 +1,5 @@
+import threading
+import time
 from uuid import uuid4
 
 import httpx
@@ -109,3 +111,25 @@ def test_search_gtin_trims_tavily_results(monkeypatch):
         {"title": "Papel Sublime", "content": "x" * 300},
         {"title": "", "content": ""},
     ]
+
+
+def test_slow_search_does_not_hold_the_upload(monkeypatch):
+    release = threading.Event()
+
+    def slow(code):
+        if code != SUBLIME:
+            release.wait(5)
+        return [{"title": code, "content": ""}]
+
+    monkeypatch.setattr(lookup_node, "SEARCH_BUDGET", 0.2)
+    started = time.monotonic()
+    try:
+        result, _ = run(monkeypatch, [SUBLIME, "96385074"], search=slow)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 2
+    # What answered in time is kept; the rest goes on uninformed.
+    assert result["search_results"] == {
+        "00000096385074": [],
+        "07896061900167": [{"title": SUBLIME, "content": ""}],
+    }

@@ -1,5 +1,5 @@
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from uuid import UUID
 
 import httpx
@@ -10,6 +10,8 @@ from workflow.extraction.state import GraphState
 from api.config.config import DATABASE_URL, TAVILY_API_KEY
 
 log = logging.getLogger(__name__)
+
+SEARCH_BUDGET = 10  # seconds for all the searches of a receipt together: the user is waiting
 
 
 def gtin_key(code: str | None) -> str | None:
@@ -52,6 +54,17 @@ def _search_or_nothing(code: str) -> list[dict]:
         return []
 
 
+def search_all(codes: dict[str, str]) -> dict[str, list[dict]]:
+    """{key: results} for each {key: code}, in parallel. What isn't back within SEARCH_BUDGET is []."""
+    pool = ThreadPoolExecutor(max_workers=16)
+    futures = {key: pool.submit(_search_or_nothing, code) for key, code in codes.items()}
+    done, late = wait(futures.values(), timeout=SEARCH_BUDGET)
+    pool.shutdown(wait=False, cancel_futures=True)  # running requests end by their own timeout
+    if late:
+        log.warning("%d barcode searches did not finish in %ss", len(late), SEARCH_BUDGET)
+    return {key: f.result() if f in done else [] for key, f in futures.items()}
+
+
 def cached_products(keys: list[str]) -> dict[str, tuple[UUID, str | None]]:
     """{gtin: (product_id, category)} for the keys the gtins cache knows."""
     with psycopg.connect(DATABASE_URL) as conn:
@@ -78,8 +91,5 @@ def node_lookup(state: GraphState) -> dict:
             item.category = ItemCategory(category) if category else None
 
     misses = sorted(printed.keys() - hits.keys())
-    results: dict[str, list[dict]] = {}
-    if TAVILY_API_KEY and misses:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            results = dict(zip(misses, pool.map(_search_or_nothing, (printed[k] for k in misses))))
+    results = search_all({k: printed[k] for k in misses}) if TAVILY_API_KEY and misses else {}
     return {"data": resolved, "search_results": results}
