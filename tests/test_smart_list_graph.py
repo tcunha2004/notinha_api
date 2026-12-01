@@ -1,6 +1,6 @@
 """The pure smart list nodes (no database)."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from workflow.smart_list.nodes.compute_cycles.node import node_compute_cycles
 from workflow.smart_list.nodes.estimate_prices.node import node_estimate_prices
@@ -15,9 +15,10 @@ def line(day, month=11, qty=6, store="s1", total=30.0, name="Leite integral", un
                 total, size, pkg)
 
 
-def run(lines, checks=(), days=None, stores=("s1",)):
-    state = {"user_id": "u", "today": TODAY, "lines": lines, "checks": list(checks),
-             "shopping_days": days or sorted({l.at.date() for l in lines}), "store_ids": list(stores)}
+def run(lines, checks=(), days=None, stores=("s1",), today=TODAY):
+    days = days or sorted({l.at.date() for l in lines})
+    state = {"user_id": "u", "today": today, "lines": lines, "checks": list(checks),
+             "purchase_days": [(d, 10) for d in days], "store_ids": list(stores)}
     return {**state, **node_compute_cycles(state)}
 
 
@@ -42,6 +43,25 @@ def test_check_counts_as_a_purchase():
     # Checked off today: the cycle restarts (next need Nov 29, after the next trip on Nov 22).
     check = Check("leite integral", datetime(2026, 11, 15, 9), 6000, "ml")
     assert run(lines, [check], days=weekly)["items"] == []
+
+
+def test_abandoned_item_leaves_the_list():
+    lines = [line(1, month=8), line(15, month=8), line(29, month=8)]  # every 14 days, due Sep 12
+    weekly = [date(2026, 8, 1) + timedelta(weeks=n) for n in range(16)]  # trips until Nov 14
+    assert run(lines, days=weekly)["items"] == []
+
+
+def test_vacation_without_receipts_keeps_the_item():
+    lines = [line(1, month=8), line(15, month=8), line(29, month=8)]
+    trips = [date(2026, 8, 1) + timedelta(weeks=n) for n in range(5)]  # last trip Aug 29
+    assert run(lines, days=trips, today=date(2026, 9, 30))["items"]
+
+
+def test_item_running_out_between_trips_is_listed_before_the_trip_day():
+    # Every 10 days, due Nov 17. Weekly trips, the next on Nov 15 and the one after on Nov 22.
+    lines = [line(18, month=10), line(28, month=10), line(7)]
+    trips = [date(2026, 10, 18), date(2026, 10, 25), date(2026, 11, 1), date(2026, 11, 8)]
+    assert run(lines, days=trips, today=date(2026, 11, 9))["items"]
 
 
 def test_prices_use_latest_line_per_store_and_skip_unreadable_or_storeless():

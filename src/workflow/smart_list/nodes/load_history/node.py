@@ -28,8 +28,10 @@ def node_load_history(state: GraphState) -> dict:
             args,
         ).fetchall()
         days = conn.execute(
-            f"""SELECT DISTINCT ({_WHEN})::date FROM purchases p
-                WHERE p.user_id = %s AND {_WHEN} >= %s::date - 90""",
+            f"""SELECT ({_WHEN})::date, count(i.id) FROM purchases p
+                LEFT JOIN purchase_items i ON i.purchase_id = p.id
+                WHERE p.user_id = %s AND {_WHEN} >= %s::date - 90
+                GROUP BY 1""",
             args,
         ).fetchall()
         stores = conn.execute(
@@ -40,6 +42,6 @@ def node_load_history(state: GraphState) -> dict:
     return {
         "lines": [Line(brand_key(name), name, *rest) for name, *rest in lines],
         "checks": [Check(*row) for row in checks],
-        "shopping_days": [d for (d,) in days],
+        "purchase_days": [(d, n) for d, n in days],
         "store_ids": [s for (s,) in stores],
     }

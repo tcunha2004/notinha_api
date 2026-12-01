@@ -90,3 +90,15 @@ def test_daily_run_includes_a_user_who_deleted_every_receipt():
                 interval_days, last_bought_at, urgency)
             VALUES (%s, 'cafe', 'Café', 1, 'UN', 7, '2026-11-01', 1) RETURNING id""", user_id)
     assert user_id in [str(u) for u in user_ids()]
+
+
+def test_history_counts_receipt_lines_per_day():
+    user_id = new_user()
+    for when, n in (("2026-11-01 10:00", 5), ("2026-11-03 10:00", 1)):
+        [(purchase_id,)] = rows("""INSERT INTO purchases (user_id, purchased_at, s3_object_key, status)
+                                   VALUES (%s, %s, 'k', 'ok') RETURNING id""", user_id, when)
+        for _ in range(n):
+            rows("INSERT INTO purchase_items (purchase_id, raw_description) VALUES (%s, 'X') RETURNING id",
+                 purchase_id)
+    days = node_load_history({"user_id": user_id, "today": TODAY})["purchase_days"]
+    assert sorted(days) == [(date(2026, 11, 1), 5), (date(2026, 11, 3), 1)]

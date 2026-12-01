@@ -1,6 +1,16 @@
 import statistics
 
-from workflow.smart_list.cycles import Buy, forecast, measure, on_list, shopping_gap, urgency
+from workflow.smart_list.cycles import (
+    Buy,
+    abandoned,
+    forecast,
+    measure,
+    next_trip,
+    on_list,
+    shopping_gap,
+    trip_days,
+    urgency,
+)
 from workflow.smart_list.state import GraphState, Line, ListItem
 
 
@@ -16,7 +26,9 @@ def _typical(lines: list[Line]) -> tuple[float, str]:
 
 def node_compute_cycles(state: GraphState) -> dict:
     today = state["today"]
-    gap = shopping_gap(state["shopping_days"], today)  # type: ignore[typeddict-item]
+    trips = trip_days(state["purchase_days"])  # type: ignore[typeddict-item]
+    gap = shopping_gap(trips, today)
+    upcoming = next_trip(trips, today, gap)
     by_key: dict[str, list[Line]] = {}
     for line in state["lines"]:  # type: ignore[typeddict-item]  # oldest first
         by_key.setdefault(line.key, []).append(line)
@@ -29,7 +41,7 @@ def node_compute_cycles(state: GraphState) -> dict:
         ]
         buys += [Buy(c.at.date(), c.amount, c.measure) for c in state["checks"] if c.key == key]  # type: ignore[typeddict-item]
         f = forecast(buys)
-        if not (f and on_list(f, today, gap)):
+        if not f or abandoned(f, today, trips) or not on_list(f, upcoming, gap):
             continue
         quantity, unit = _typical(lines)
         category = next((l.category for l in reversed(lines) if l.category), None)
