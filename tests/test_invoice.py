@@ -140,7 +140,7 @@ def test_user_leaving_mid_reading_saves_nothing(monkeypatch):
 
 def test_saved_purchase_schedules_brand_logos_and_smart_list(upload, scheduled):
     assert upload(lambda s: {"save_status": SaveStatus.OK}).status_code == 200
-    assert scheduled == [1, "user-1"]  # TestClient runs background tasks after the response
+    assert scheduled == ["user-1", 1]  # the list first: a failing logo search must not skip it  # TestClient runs background tasks after the response
 
 
 @pytest.mark.parametrize(

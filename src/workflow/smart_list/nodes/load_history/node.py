@@ -31,8 +31,9 @@ def node_load_history(state: GraphState) -> dict:
             f"""SELECT ({_WHEN})::date, count(i.id) FROM purchases p
                 LEFT JOIN purchase_items i ON i.purchase_id = p.id
                 WHERE p.user_id = %s AND {_WHEN} >= %s::date - 90
+                  AND ({_WHEN})::date <= %s::date  -- a misread future date must not move the next trip
                 GROUP BY 1""",
-            args,
+            (*args, state["today"]),
         ).fetchall()
         stores = conn.execute(
             f"""SELECT DISTINCT p.store_id::text FROM purchases p

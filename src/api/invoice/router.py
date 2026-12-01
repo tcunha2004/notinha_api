@@ -75,6 +75,7 @@ async def upload_invoice(
             detail={"message": str(e), "purchase_id": str(e.purchase_id)},
         ) from e
     # Run after the response, so "Processando" waits for neither.
-    background_tasks.add_task(fill_brand_logos)
+    # The list goes first: it never raises, and a failing logo search would skip whatever runs after it.
     background_tasks.add_task(refresh_smart_list, user_id)
+    background_tasks.add_task(fill_brand_logos)
     return {"id": uuid, "status": result["save_status"]}

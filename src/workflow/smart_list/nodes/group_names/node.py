@@ -34,7 +34,12 @@ def group(names: list[str], items: list[str]) -> dict[str, str]:
     )
     if response is None:
         return {}
-    return {g.name: g.item.strip() for g in response.groups if g.name in names and g.item.strip()}  # type: ignore[union-attr]
+    asked = {brand_key(n): n for n in names}  # the echoed name may differ in case or spacing
+    return {
+        asked[brand_key(g.name)]: g.item.strip()
+        for g in response.groups  # type: ignore[union-attr]
+        if brand_key(g.name) in asked and g.item.strip()
+    }
 
 
 def node_group_names(state: GraphState) -> dict:

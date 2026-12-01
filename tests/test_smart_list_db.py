@@ -123,3 +123,11 @@ def test_names_of_the_same_item_are_one_list_entry(monkeypatch):
     Graph().compiler.invoke({"user_id": user_id, "today": TODAY})
     assert rows("SELECT key, name FROM smart_list_items WHERE user_id = %s", user_id) == [
         ("leite integral", "Leite integral")]
+
+
+def test_history_ignores_receipts_dated_in_the_future():
+    # A misread date must not push the next shopping trip (and the whole horizon) into next year.
+    user_id = new_user()
+    rows("""INSERT INTO purchases (user_id, purchased_at, s3_object_key, status)
+            VALUES (%s, '2027-09-01 10:00', 'k', 'ok') RETURNING id""", user_id)
+    assert node_load_history({"user_id": user_id, "today": TODAY})["purchase_days"] == []

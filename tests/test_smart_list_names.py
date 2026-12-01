@@ -95,3 +95,9 @@ def test_group_ignores_names_it_was_not_asked(monkeypatch):
     llm = FakeLLM(GroupingResponse(groups=[Grouping(name="Outro", item="X"), Grouping(name="Café", item=" Café ")]))
     monkeypatch.setattr(group_node, "LLM", llm)
     assert group_node.group(["Café"], []) == {"Café": "Café"}
+
+
+def test_group_matches_the_echoed_name_ignoring_case_and_spacing(monkeypatch):
+    llm = FakeLLM(GroupingResponse(groups=[Grouping(name=" café  EM pó ", item="Café")]))
+    monkeypatch.setattr(group_node, "LLM", llm)
+    assert group_node.group(["Café em pó"], []) == {"Café em pó": "Café"}
