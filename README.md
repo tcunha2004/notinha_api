@@ -50,6 +50,7 @@ When Redis is unreachable, routes that need it answer 503 `{"detail": "Serviço 
 ## Lista Inteligente (cron diário)
 
 Once a day, `workflow/smart_list` rewrites each user's list of what they probably need to buy.
+The list is also rewritten after every receipt (in the background, only for that user).
 
 Run it by hand (uses `DATABASE_URL` from `.env`):
 
@@ -62,6 +63,12 @@ volume. To keep the data of an existing database, apply just the new part (from 
 
 ```bash
 docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_smart_list.sql
+```
+
+Databases created before the list v2 (product names grouped into items by the LLM) also need:
+
+```bash
+docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_smart_list_v2.sql
 ```
 
 ### Deploy (AWS Lambda + EventBridge)

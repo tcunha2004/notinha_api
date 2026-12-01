@@ -17,6 +17,7 @@ from fastapi import (
 
 from api.auth.auth import current_user_id
 from api.background.brand_logo import fill_brand_logos
+from api.background.smart_list import refresh_smart_list
 
 router = APIRouter(prefix="/invoice", tags=["invoice"])
 
@@ -73,6 +74,7 @@ async def upload_invoice(
             status_code=409,
             detail={"message": str(e), "purchase_id": str(e.purchase_id)},
         ) from e
-    # Runs after the response, so "Processando" doesn't wait for the logos.
+    # Run after the response, so "Processando" waits for neither.
     background_tasks.add_task(fill_brand_logos)
+    background_tasks.add_task(refresh_smart_list, user_id)
     return {"id": uuid, "status": result["save_status"]}
