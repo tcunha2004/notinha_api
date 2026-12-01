@@ -69,6 +69,15 @@ CREATE TABLE products (
 CREATE UNIQUE INDEX products_identity_idx
     ON products (lower(name), brand_id, package_size, package_unit) NULLS NOT DISTINCT;
 
+-- What a barcode (GTIN/EAN) is, found by a web search. Shared by every user, like products.
+-- Only search-backed interpretations go in: an LLM guess must not spread to everyone.
+CREATE TABLE gtins (
+    gtin       text PRIMARY KEY,  -- 14 digits, zero-padded
+    product_id uuid NOT NULL REFERENCES products (id),
+    category   item_category,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE purchase_items (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     purchase_id     uuid NOT NULL REFERENCES purchases (id) ON DELETE CASCADE,

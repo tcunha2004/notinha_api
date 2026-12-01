@@ -92,3 +92,14 @@ Environment variables of the function:
 2. Create the function as **Container image** from that image, with a 5 min timeout and 512 MB.
 3. Create an EventBridge rule (or Scheduler) with `cron(0 9 * * ? *)` (06:00 in Brasília) targeting
    the function.
+
+## Cache de códigos de barras
+
+Upload looks each valid barcode up in the `gtins` table, and searches the new ones on Tavily. To add the
+table to an existing database (from the parent folder):
+
+```bash
+docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_gtin_cache.sql
+```
+
+A wrong entry is fixed by deleting it (`DELETE FROM gtins WHERE gtin = '0789…'`): the next receipt searches it again.

@@ -23,5 +23,7 @@ class GraphState(TypedDict):
     media_type: MediaType
     data: NotRequired[ExtractionOutput]
     extraction_tries: NotRequired[int]
+    # gtin_key -> Tavily results of the barcodes the cache didn't know
+    search_results: NotRequired[dict[str, list[dict]]]
     save_status: NotRequired[SaveStatus]
     store_logo: NotRequired[str]

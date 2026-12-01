@@ -14,6 +14,7 @@ from workflow.extraction.nodes.extract.models import (
     Store,
     format_cnpj,
 )
+from workflow.extraction.nodes.lookup.node import cached_products
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.nodes.save.node import brand_key, upsert_brand, upsert_product
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
@@ -334,3 +335,11 @@ def test_s3_failure_rolls_back_db(monkeypatch):
     with pytest.raises(RuntimeError):
         save_node.node_save(s)
     assert row("SELECT count(*) FROM purchases WHERE id = %s", s["uuid"]) == (0,)
+
+
+def test_cached_products_reads_gtins():
+    key = f"9{uuid4().int % 10**13:013}"  # unique per run: gtins outlives the tests
+    with psycopg.connect(DATABASE_URL) as conn:
+        pid = upsert_product(conn, f"Detergente {uuid4()}", None, None, None)
+        conn.execute("INSERT INTO gtins (gtin, product_id, category) VALUES (%s, %s, 'LIMPEZA')", (key, pid))
+    assert cached_products([key, "00000000000000"]) == {key: (pid, "LIMPEZA")}
