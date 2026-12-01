@@ -14,7 +14,7 @@ from workflow.extraction.nodes.extract.models import (
     Store,
     format_cnpj,
 )
-from workflow.extraction.nodes.lookup.node import cached_products
+from workflow.extraction.nodes.lookup.node import cached_products, gtin_key
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.nodes.save.node import brand_key, upsert_brand, upsert_product
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
@@ -343,3 +343,67 @@ def test_cached_products_reads_gtins():
         pid = upsert_product(conn, f"Detergente {uuid4()}", None, None, None)
         conn.execute("INSERT INTO gtins (gtin, product_id, category) VALUES (%s, %s, 'LIMPEZA')", (key, pid))
     assert cached_products([key, "00000000000000"]) == {key: (pid, "LIMPEZA")}
+
+
+def random_gtin() -> str:
+    """A fresh valid EAN-13 per run (gtins outlives the tests): one of the 10 last digits passes."""
+    base = f"789{uuid4().int % 10**9:09}"
+    return next(c for i in range(10) if gtin_key(c := f"{base}{i}"))
+
+
+def save_items(user_id, items, cnpj=None, hour=10):
+    s = state(user_id)
+    s["data"] = DATA.model_copy(update={
+        "store": Store(name="Mercado", id=cnpj or random_cnpj()),
+        "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
+        "items": items,
+    })
+    save_node.node_save(s)
+    with psycopg.connect(DATABASE_URL) as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT product_id FROM purchase_items WHERE purchase_id = %s ORDER BY position", (s["uuid"],))]
+
+
+def test_known_barcode_links_the_cached_product(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    with psycopg.connect(DATABASE_URL) as conn:
+        pid = upsert_product(conn, f"Papel {uuid4()}", None, None, None)
+    assert save_items(new_user(), [Item(raw_description="P HIF", code=random_gtin(), product_id=pid)]) == [pid]
+
+
+def test_search_backed_interpretation_enters_the_cache(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    code = random_gtin()
+    item = Item(raw_description="P HIF", code=code, product=Product(name=f"Papel {uuid4()}"),
+                category="HIGIENE PESSOAL", used_search=True)
+    [pid] = save_items(new_user(), [item])
+    assert row("SELECT product_id, category::text FROM gtins WHERE gtin = %s", gtin_key(code)) == (pid, "HIGIENE PESSOAL")
+
+
+def test_guess_without_search_stays_out_of_the_cache(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    code = random_gtin()
+    save_items(new_user(), [Item(raw_description="CHICK BITS REZ", code=code, product=Product(name=f"Frango {uuid4()}"))])
+    assert row("SELECT count(*) FROM gtins WHERE gtin = %s", gtin_key(code)) == (0,)
+
+
+def test_a_users_own_product_wins_over_the_cache(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    user_id, cnpj, code = new_user(), random_cnpj(), random_gtin()
+    [mine] = save_items(user_id, [Item(raw_description="X", code=code, product=Product(name=f"Meu {uuid4()}"))], cnpj, 10)
+    with psycopg.connect(DATABASE_URL) as conn:
+        cached = upsert_product(conn, f"Cache {uuid4()}", None, None, None)
+    assert save_items(user_id, [Item(raw_description="X", code=code, product_id=cached)], cnpj, 11) == [mine]
+
+
+def test_cache_conflict_keeps_the_first_entry(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    code = random_gtin()
+
+    def interpreted(name):
+        return Item(raw_description="X", code=code, product=Product(name=name), used_search=True)
+
+    [first] = save_items(new_user(), [interpreted(f"Primeiro {uuid4()}")])
+    [second] = save_items(new_user(), [interpreted(f"Segundo {uuid4()}")])  # saved fine
+    assert second != first
+    assert row("SELECT product_id FROM gtins WHERE gtin = %s", gtin_key(code)) == (first,)

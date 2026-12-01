@@ -1,10 +1,12 @@
 import mimetypes
 import unicodedata
+from typing import cast
 from uuid import UUID
 
 import boto3
 import psycopg
 from workflow.extraction.nodes.extract.models import Item
+from workflow.extraction.nodes.lookup.node import gtin_key
 from workflow.extraction.state import GraphState
 from api.config.config import AWS_REGION, DATABASE_URL, S3_BUCKET_NAME
 
@@ -46,11 +48,22 @@ def find_or_create_product(
         if row:
             return row[0]
 
-    # 2. Same name + brand + size + unit, in any store; or a new product.
+    # 2. Known barcode: the lookup node found it in the gtins cache.
+    if item.product_id:
+        return item.product_id
+
+    # 3. Same name + brand + size + unit, in any store; or a new product.
     p = item.product
     if not (p and p.name):
         return None
-    return upsert_product(conn, p.name, p.brand, p.package_size, p.package_unit)
+    product_id = upsert_product(conn, p.name, p.brand, p.package_size, p.package_unit)
+    # Only search-backed interpretations go into the shared cache: a guess must not reach every user.
+    if item.used_search and (key := gtin_key(item.code)):
+        conn.execute(
+            "INSERT INTO gtins (gtin, product_id, category) VALUES (%s, %s, %s) ON CONFLICT (gtin) DO NOTHING",
+            (key, product_id, item.category),
+        )
+    return product_id
 
 
 def remembered_category(
@@ -171,7 +184,7 @@ def node_save(state: GraphState) -> dict:
             ),
         )
         # One by one (not executemany): each line can find the product of the lines saved before it.
-        for i in data.items:
+        for i in cast(list[Item], data.items):  # the lookup node turned every line into an Item
             product_id = find_or_create_product(conn, state["user_id"], store_id, i)
             category = remembered_category(conn, state["user_id"], product_id) or i.category
             conn.execute(
