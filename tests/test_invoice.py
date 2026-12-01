@@ -20,9 +20,10 @@ from api.invoice import router as invoice_router
 
 @pytest.fixture
 def scheduled(monkeypatch):
-    """Stands in for the brand logo search (no web calls in tests) and records each run."""
+    """Stands in for the background tasks (no web, DB or LLM calls in tests) and records each run."""
     calls = []
     monkeypatch.setattr(invoice_router, "fill_brand_logos", lambda: calls.append(1))
+    monkeypatch.setattr(invoice_router, "refresh_smart_list", lambda user_id: calls.append(user_id))
     return calls
 
 
@@ -137,9 +138,9 @@ def test_user_leaving_mid_reading_saves_nothing(monkeypatch):
     assert (status, saved) == (499, [])
 
 
-def test_saved_purchase_schedules_brand_logo_search(upload, scheduled):
+def test_saved_purchase_schedules_brand_logos_and_smart_list(upload, scheduled):
     assert upload(lambda s: {"save_status": SaveStatus.OK}).status_code == 200
-    assert scheduled == [1]  # TestClient runs background tasks after the response
+    assert scheduled == ["user-1", 1]  # the list first: a failing logo search must not skip it  # TestClient runs background tasks after the response
 
 
 @pytest.mark.parametrize(

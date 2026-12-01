@@ -102,6 +102,15 @@ def test_progress_counts_distinct_days_of_the_most_bought_item(logged):
     assert client.get("/smart_list").json()["progress"] == 2
 
 
+def test_progress_counts_names_of_the_same_item_together(logged):
+    client, user_id = logged
+    q("INSERT INTO smart_list_names VALUES (%s, 'leite uht integral', 'leite integral', 'Leite integral')", user_id)
+    recent = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0) - timedelta(days=10)
+    save(user_id, recent)
+    save(user_id, recent + timedelta(days=3), name="Leite UHT integral")
+    assert client.get("/smart_list").json()["progress"] == 2
+
+
 def test_requires_login(client):
     assert client.get("/smart_list").status_code == 401
 

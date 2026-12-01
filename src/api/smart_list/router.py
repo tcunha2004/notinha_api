@@ -11,6 +11,7 @@ from api.config.config import DATABASE_URL
 from api.purchases.router import User, _when
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.cycles import MIN_DAYS, StoreTotal, rank_stores
+from workflow.smart_list.names import item_keys
 
 router = APIRouter(prefix="/smart_list", tags=["smart_list"])
 
@@ -60,13 +61,15 @@ def load_smart_list(user_id: str) -> dict:
         stores = conn.execute(_STORES_SQL, (user_id,)).fetchall()
         warning = conn.execute(_WARNING_SQL, (user_id,)).fetchone()
         history = conn.execute(_HISTORY_SQL, (user_id,)).fetchall()
+        keys = item_keys(conn, user_id)
 
     ranked, saving = _store_totals(items, stores)  # type: ignore[arg-type]
     for item in items:
         del item["prices"]  # type: ignore[attr-defined]
     days: dict[str, set] = {}
     for row in history:
-        days.setdefault(brand_key(row["name"]), set()).add(row["day"])  # type: ignore[call-overload]
+        name_key = brand_key(row["name"])  # type: ignore[call-overload]
+        days.setdefault(keys.get(name_key, name_key), set()).add(row["day"])  # type: ignore[call-overload]
     return {
         "items": items,
         "stores": ranked,

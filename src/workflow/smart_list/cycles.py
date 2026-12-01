@@ -8,6 +8,11 @@ from itertools import groupby
 MIN_DAYS = 3  # purchases on different days before an item is predictable
 CAP = 3  # a misread quantity delays the item at most this many median gaps
 DEFAULT_GAP = 7  # days between shopping trips when there's no history to tell
+PAUSE = 3  # a gap over this many times the item's median gap is a pause (trip, habit change), not use
+RECENT = 8  # the rhythm comes from this many latest normal gaps, so a habit change weighs in fast
+# ponytail: one fixed regularity cutoff (stdev / mean of the gaps); tune here if real routine items fall off.
+MAX_CV = 0.4
+MIN_TRIP_LINES = 5  # a shopping trip; a bakery or pharmacy receipt is smaller
 
 _UNITS = {"KG": (1000, "g"), "G": (1, "g"), "L": (1000, "ml"), "ML": (1, "ml"), "UN": (1, "un")}
 
@@ -63,19 +68,25 @@ def merge_by_day(buys: list[Buy]) -> list[Buy]:
 
 
 def forecast(buys: list[Buy]) -> Forecast | None:
-    """When the item will be needed again, from the consumption rate. None = not enough history."""
+    """When the item will be needed again, from the recent consumption rate.
+    None = not enough history, or too irregular to tell."""
     buys = merge_by_day(buys)
     if len(buys) < MIN_DAYS:
         return None
-    median_gap = statistics.median((b.day - a.day).days for a, b in zip(buys, buys[1:]))
+    pairs = list(zip(buys, buys[1:]))
+    gaps = [(b.day - a.day).days for a, b in pairs]
+    usual = statistics.median(gaps)
+    # (buy, gap until the next buy) for the latest normal gaps. 3+ buys always leave 2+ of them.
+    recent = [(a, g) for (a, _), g in zip(pairs, gaps) if g <= PAUSE * usual][-RECENT:]
+    normal = [g for _, g in recent]
+    if statistics.pstdev(normal) / statistics.mean(normal) > MAX_CV:
+        return None
+    median_gap = statistics.median(normal)
     last = buys[-1].day
     comparable = all(b.amount is not None for b in buys) and len({b.measure for b in buys}) == 1
-    consumed = sum(b.amount for b in buys[:-1]) if comparable else 0  # type: ignore[misc]
-    if consumed > 0:
-        rate = consumed / (last - buys[0].day).days
-        days = buys[-1].amount / rate  # type: ignore[operator]
-    else:
-        days = median_gap
+    # Each normal gap says how fast the amount bought at its start was used; the median shrugs off a misread.
+    rate = statistics.median(a.amount / g for a, g in recent) if comparable else 0  # type: ignore[operator]
+    days = buys[-1].amount / rate if rate > 0 else median_gap  # type: ignore[operator]
     days = min(days, CAP * median_gap)
     return Forecast(
         last=last,
@@ -94,9 +105,30 @@ def shopping_gap(days: list[date], today: date) -> float:
     return statistics.median((b - a).days for a, b in zip(recent, recent[1:]))
 
 
-def on_list(f: Forecast, today: date, gap: float) -> bool:
-    """Needed before the next trip."""
-    return f.expected <= today + timedelta(days=round(gap))
+def trip_days(purchase_days: list[tuple[date, int]]) -> list[date]:
+    """Days the user went shopping: receipts adding up to a big purchase. A user who only sends small
+    receipts has no such day, so every receipt day counts."""
+    lines: dict[date, int] = {}
+    for d, n in purchase_days:
+        lines[d] = lines.get(d, 0) + n
+    big = [d for d, n in lines.items() if n >= MIN_TRIP_LINES]
+    return sorted(big or lines)
+
+
+def next_trip(trips: list[date], today: date, gap: float) -> date:
+    """The last trip plus the usual gap, or today when the user is late."""
+    return max(today, max(trips) + timedelta(days=round(gap))) if trips else today
+
+
+def on_list(f: Forecast, next_trip: date, gap: float) -> bool:
+    """Runs out before the trip after the next one, so it has to be bought on the next one."""
+    return f.expected < next_trip + timedelta(days=round(gap))
+
+
+def abandoned(f: Forecast, today: date, trips: list[date]) -> bool:
+    """A whole cycle late, and the user went shopping since without buying it."""
+    late = today > f.expected + timedelta(days=round(f.interval_days))
+    return late and any(f.expected < t <= today for t in trips)
 
 
 def urgency(f: Forecast, today: date) -> float:

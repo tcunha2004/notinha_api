@@ -48,6 +48,6 @@ class GraphState(TypedDict):
     today: date
     lines: NotRequired[list[Line]]
     checks: NotRequired[list[Check]]
-    shopping_days: NotRequired[list[date]]
+    purchase_days: NotRequired[list[tuple[date, int]]]  # (day, receipt lines that day)
     store_ids: NotRequired[list[str]]
     items: NotRequired[list[ListItem]]

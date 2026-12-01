@@ -10,6 +10,9 @@ from workflow.smart_list.cycles import (
     on_list,
     rank_stores,
     shopping_gap,
+    trip_days,
+    next_trip,
+    abandoned,
     urgency,
 )
 
@@ -74,10 +77,29 @@ def test_shopping_gap_is_median_of_last_90_days_else_7():
     assert shopping_gap([], today) == 7
 
 
-def test_on_list_when_needed_before_next_trip():
+def test_trip_days_are_big_receipts_else_every_day():
+    assert trip_days([(day(7), 5), (day(2), 1), (day(0), 12)]) == [day(0), day(7)]
+    assert trip_days([(day(3), 2), (day(0), 1)]) == [day(0), day(3)]  # only small receipts: all count
+    assert trip_days([]) == []
+
+
+def test_next_trip_is_the_last_one_plus_the_gap_or_today_when_late():
+    assert next_trip([day(0), day(7)], today=day(8), gap=7) == day(14)
+    assert next_trip([day(0), day(7)], today=day(20), gap=7) == day(20)
+    assert next_trip([], today=day(3), gap=7) == day(3)
+
+
+def test_on_list_when_it_runs_out_before_the_trip_after_the_next():
     f = forecast(milk((0, 6000), (7, 6000), (14, 6000)))  # expected day 21
-    assert on_list(f, today=day(14), gap=7)
-    assert not on_list(f, today=day(13), gap=7)
+    assert on_list(f, next_trip=day(15), gap=7)  # runs out on 21, before the trip on 22
+    assert not on_list(f, next_trip=day(14), gap=7)  # runs out on 21: bought on the trip that day
+
+
+def test_abandoned_after_a_whole_cycle_late_with_a_trip_in_between():
+    f = forecast(milk((0, 6000), (14, 6000), (28, 6000)))  # expected day 42, cycle 14
+    assert abandoned(f, today=day(57), trips=[day(50)])
+    assert not abandoned(f, today=day(57), trips=[day(28)])  # no trip since it was due: vacation
+    assert not abandoned(f, today=day(56), trips=[day(50)])  # exactly one cycle late: not yet
 
 
 def test_urgency_grows_as_time_passes():
@@ -103,3 +125,36 @@ def test_cheapest_only_among_stores_with_the_same_coverage():
     ranked, saving = rank_stores([StoreTotal("epa", 87.4, 7), StoreTotal("pharmacy", 9.9, 1)])
     assert (ranked[0].store_id, saving) == ("epa", None)
     assert rank_stores([]) == ([], None)
+
+
+def at(*days, amount=400, unit="g"):
+    return [Buy(day(n), amount, unit) for n in days]
+
+
+def test_a_pause_is_left_out_of_the_rhythm():
+    # Every 14 days, a 100-day pause, then bought again: back to the old rhythm, not diluted.
+    f = forecast(at(0, 14, 28, 42, 142))
+    assert (f.expected, f.interval_days) == (day(156), 14)
+
+
+def test_the_recent_rhythm_wins_after_a_habit_change():
+    weekly = list(range(0, 70, 7))  # 0..63, 9 gaps of 7
+    fortnightly = list(range(77, 176, 14))  # 77..175, then 8 gaps of 14 (63→77 included)
+    f = forecast(at(*weekly, *fortnightly, amount=6000, unit="ml"))
+    assert (f.expected, f.interval_days) == (day(189), 14)
+
+
+def test_an_irregular_item_is_not_predictable():
+    # Gaps 43, 20, 6, 7, 28, 44: stdev/mean = 0.62 > 0.4.
+    assert forecast(at(0, 43, 63, 69, 76, 104, 148)) is None
+
+
+def test_one_missed_receipt_is_still_regular():
+    # Weekly with one 14-day gap: stdev/mean = 0.32.
+    assert forecast(at(0, 7, 14, 28, 35, 42, 49, amount=6000, unit="ml")).expected == day(56)
+
+
+def test_rhythm_is_the_median_per_gap_so_one_odd_buy_does_not_move_it():
+    # 6 L each week, one 60 L misread in the middle: the median rate is still 6 L / 7 days.
+    f = forecast(milk((0, 6000), (7, 6000), (14, 60000), (21, 6000), (28, 6000)))
+    assert f.expected == day(35)
