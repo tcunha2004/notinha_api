@@ -20,7 +20,6 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
    | `AWS_REGION`       | yes      |                                                      |
    | `S3_BUCKET_NAME`   | yes      |                                                      |
    | `DATABASE_URL`     | no       | `postgresql://notinha:notinha@localhost:5432/notinha` |
-   | `TEST_DATABASE_URL`| no       | tests only: `postgresql://notinha:notinha@localhost:5432/notinha_test` |
    | `REDIS_URL`        | no       | `redis://localhost:6379/0`                           |
    | `COOKIE_SECURE`    | no       | `true` (set `false` for local http only)             |
    | `TAVILY_API_KEY`   | no       | unset = skip the store logo search                   |
@@ -58,7 +57,8 @@ Redis is `fakeredis` and the Google verifier is patched, so no network is needed
 Postgres (`docker compose up -d postgres` in the parent folder) and use their **own** database, never the
 dev one:
 
-- `TEST_DATABASE_URL` (default `postgresql://notinha:notinha@localhost:5432/notinha_test`) is created if
+- `TEST_DATABASE_URL` (a shell variable, not read from `.env`; default
+  `postgresql://notinha:notinha@localhost:5432/notinha_test`) is created if
   missing and migrated by the migration runner, so the tests also exercise the migrations.
 - Each test starts and ends with every table empty (schema_version aside): nothing is left behind.
 - The tests ignore `DATABASE_URL` and `.env`, and refuse a `TEST_DATABASE_URL` that points at the
@@ -93,7 +93,7 @@ It needs the migrations applied (see [Database migrations](#database-migrations)
 ### Deploy (AWS Lambda + EventBridge)
 
 The Lambda can't reach a Postgres on your machine: it needs a hosted database (Supabase/Neon) migrated
-with `python -m api.migrate`.
+with `PYTHONPATH=src uv run python -m api.migrate`.
 
 Environment variables of the function:
 
@@ -139,7 +139,8 @@ PYTHONPATH=src uv run python -m api.migrate   # applies what is pending; uses DA
   schema, which already lists every migration as applied. Nothing else to run.
 - **Existing database** (built before migrations existed, no `schema_version`): the runner treats it as
   being at `0001_baseline`, keeps its data and applies the rest. Recreating the volume is never needed.
-- **Production**: run the command against the production `DATABASE_URL` as a release step, **before** the new
+- **Production**: run the command against the production `DATABASE_URL` as a release step over the **direct** connection (not a transaction-mode pooler: the advisory lock needs
+  one session), **before** the new
   API version or Lambda image starts (the API and the Lambda share one database). The running version keeps
   working while it runs, so a migration must be backward compatible with the code still deployed (add, then
   switch the code, then remove in a later release).

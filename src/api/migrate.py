@@ -41,7 +41,7 @@ def migrate(url: str, directory: Path = MIGRATIONS) -> list[str]:
             if file.stem in done:
                 continue
             with conn.transaction():
-                conn.execute(file.read_text())  # type: ignore
+                conn.execute(file.read_text(encoding="utf-8"))  # type: ignore
                 conn.execute(
                     "INSERT INTO schema_version (version) VALUES (%s)", (file.stem,)
                 )

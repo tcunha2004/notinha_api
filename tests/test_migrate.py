@@ -29,8 +29,12 @@ def versions(url):
 def structure(url):
     """Everything schema.sql and the migrations must agree on (column order aside)."""
     queries = [
-        """SELECT table_name, column_name, udt_name, is_nullable, column_default
-             FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2""",
+        """SELECT c.relname, c.relkind, a.attname, format_type(a.atttypid, a.atttypmod),
+                  a.attnotnull, a.attidentity, a.attgenerated, pg_get_expr(d.adbin, d.adrelid)
+             FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm', 'p')
+              AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, 3""",
         """SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid)
              FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2""",
         "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1",
@@ -58,7 +62,7 @@ def test_schema_sql_equals_baseline_plus_migrations(scratch_db):
     """The compose Postgres builds a new database from schema.sql alone: it must not drift."""
     from_schema, from_migrations = scratch_db(), scratch_db()
     with psycopg.connect(from_schema) as conn:
-        conn.execute((DB / "schema.sql").read_text())
+        conn.execute((DB / "schema.sql").read_text(encoding="utf-8"))
     migrate(from_migrations)
     assert structure(from_schema) == structure(from_migrations)
     assert migrate(from_schema) == []  # schema.sql marks every migration as applied
@@ -72,10 +76,10 @@ def test_existing_database_without_version_table_is_adopted_keeping_its_data(
     url = scratch_db()
     with psycopg.connect(url) as conn:
         if upgrades_applied:  # all the upgrade scripts ran by hand
-            conn.execute((DB / "schema.sql").read_text())
+            conn.execute((DB / "schema.sql").read_text(encoding="utf-8"))
             conn.execute("DROP TABLE schema_version")
         else:  # only the baseline
-            conn.execute((MIGRATIONS / f"{ALL[0]}.sql").read_text())
+            conn.execute((MIGRATIONS / f"{ALL[0]}.sql").read_text(encoding="utf-8"))
         conn.execute(
             "INSERT INTO users (google_sub, email, name, picture) VALUES ('g', 'e', 'n', 'p')"
         )
