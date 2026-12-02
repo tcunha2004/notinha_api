@@ -13,6 +13,7 @@ from workflow.extraction.nodes.extract.models import (
     Item,
     Product,
     Store,
+    TranscribedItem,
 )
 from workflow.extraction.nodes.extract.prompts import extract_system_prompt
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
@@ -21,8 +22,11 @@ _buf = io.BytesIO()
 Image.new("RGB", (4, 4)).save(_buf, "JPEG")
 TINY_JPEG = _buf.getvalue()
 
-FULL = ExtractionOutput(store=Store(name="Mercado", id="1", address="Rua A"))
-PARTIAL = ExtractionOutput(store=Store(name="Mercado"))
+ITEM = TranscribedItem(raw_description="CAFE PILAO 500G", total_amount=19.9)
+FULL = ExtractionOutput(
+    store=Store(name="Mercado", id="1", address="Rua A"), items=[ITEM]
+)
+PARTIAL = ExtractionOutput(store=Store(name="Mercado"), items=[ITEM])
 
 
 class FakeLLM:
@@ -73,6 +77,12 @@ def run(monkeypatch, *responses):
 def test_no_data_raises(monkeypatch):
     with pytest.raises(extract_node.UnreadableInvoice):
         run(monkeypatch, ExtractionResponse(missing=True, data=None))
+
+
+def test_no_items_raises(monkeypatch):
+    # Scribbled-over receipt: only the total and payment at the bottom were readable.
+    with pytest.raises(extract_node.UnreadableInvoice):
+        run(monkeypatch, ExtractionResponse(missing=True, data=ExtractionOutput()))
 
 
 def test_invalid_receipt_raises_without_retry(monkeypatch):

@@ -81,7 +81,9 @@ def node_extract_data(state: GraphState) -> Command[Literal["extract", "lookup"]
     if response is not None and response.invalid:
         raise InvalidInvoice("The invoice is not valid")
 
-    if response is None or response.data is None:
+    # Every NFC-e has at least one item: only a total or a store read (e.g. a scribbled-over
+    # receipt) is nothing worth saving, ask for a new photo instead.
+    if response is None or response.data is None or not response.data.items:
         raise UnreadableInvoice("Could not extract any data from the invoice image")
 
     if response.missing:

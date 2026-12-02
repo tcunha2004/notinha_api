@@ -11,6 +11,7 @@ from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
     ExtractionResponse,
     Store,
+    TranscribedItem,
 )
 from workflow.extraction.nodes.extract.node import (
     MAX_LLM_IMAGE_BYTES,
@@ -142,7 +143,10 @@ def test_node_sends_shrunk_copy_and_keeps_original_in_state(monkeypatch):
         def invoke(self, messages):
             sent.append(messages[1].content[0])
             return ExtractionResponse(
-                data=ExtractionOutput(store=Store(name="M", id="1", address="R"))
+                data=ExtractionOutput(
+                    store=Store(name="M", id="1", address="R"),
+                    items=[TranscribedItem(raw_description="CAFE")],
+                )
             )
 
     monkeypatch.setattr(extract_node, "LLM", LLM())
