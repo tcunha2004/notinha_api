@@ -37,6 +37,10 @@ def test_pick_logo_matches_logo_as_a_word_not_a_substring():
         "https://cdn.x.com/logos/epa.png",
         "https://cdn.x.com/Logo.PNG",
         "https://cdn.x.com/img.png?type=logo&w=200",
+        "https://cdn.x.com/BrandLogo.png",
+        "https://cdn.x.com/logotipo-epa.png",
+        "https://cdn.x.com/logomarca.png",
+        "https://cdn.x.com/logo2.png",
     ):
         assert pick(url) == url
     assert pick("https://cdn.x.com/a.png", "Logo da EPA") == "https://cdn.x.com/a.png"
@@ -44,6 +48,8 @@ def test_pick_logo_matches_logo_as_a_word_not_a_substring():
         "https://x.com/catalogo/ofertas.jpg",
         "https://x.com/blogo/post.jpg",
         "https://catalogo.x.com/a.jpg",
+        "https://x.com/Catalogo.jpg",
+        "https://x.com/logout.png",
     ):
         assert pick(url) is None
     assert pick("https://x.com/a.png", "Catalogo de ofertas") is None

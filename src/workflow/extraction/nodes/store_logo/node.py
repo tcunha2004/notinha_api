@@ -15,9 +15,13 @@ def pick_logo(images: list[dict]) -> str | None:
     # ponytail: naive word match (so "catalogo" is not a logo); let the LLM choose among the descriptions if it picks badly.
     for image in images:
         url = image.get("url") or ""
-        text = f"{image.get('description') or ''} {url}".lower()
-        words = re.findall(r"[a-z0-9]+", text)
-        if url.startswith(("https://", "http://")) and {"logo", "logos"} & set(words):
+        text = f"{image.get('description') or ''} {url}"
+        text = re.sub(
+            r"([a-z])([A-Z])", r"\1 \2", text
+        ).lower()  # BrandLogo -> brand logo
+        if url.startswith(("https://", "http://")) and re.search(
+            r"(?<![a-z])logo(?:s|tipos?|marca)?(?![a-z])", text
+        ):
             return (
                 "https://" + url.split("://", 1)[1]
             )  # the https app can't show http images
