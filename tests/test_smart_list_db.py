@@ -266,3 +266,5 @@ def test_checked_item_starts_a_new_list_the_next_day(monkeypatch):
 
     [item] = load_smart_list(user_id)["items"]
     assert not item["checked"]
+    check_item(item["id"], user_id)  # a new day: buying it again is a new purchase
+    assert load_smart_list(user_id)["items"][0]["checked"]
