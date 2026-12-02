@@ -44,7 +44,7 @@ def node_interpret(state: GraphState) -> dict:
     # Lines the cache didn't resolve; a repeated barcode is one entry.
     groups: dict[str, list[int]] = {}
     for n, item in enumerate(items):
-        if item.product_id is None:
+        if item.product is None:  # the lookup node fills it from the gtins cache
             groups.setdefault(item.code or f"line-{n}", []).append(n)
     if not groups:
         return {}

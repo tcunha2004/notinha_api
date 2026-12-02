@@ -3,7 +3,7 @@
 import threading
 import time
 from datetime import datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -300,14 +300,21 @@ def test_a_users_rename_follows_the_code_only_for_them(monkeypatch):
 
     # Ana renames her item (what PATCH /items does): it now points to another product.
     with psycopg.connect(DATABASE_URL) as conn:
-        renamed = save_node.upsert_product(conn, f"{name} da vovó", None, None, None)
+        renamed = save_node.upsert_product(
+            conn, ana, f"{name} da vovó", None, None, None
+        )
         conn.execute(
             "UPDATE purchase_items SET product_id = %s WHERE id = %s",
             (renamed, item_id),
         )
 
     assert save(ana, 11)[1] == renamed  # type: ignore[index]  # her next receipt follows her rename
-    assert save(bia, 11)[1] == product_id  # type: ignore[index]  # Bia gets the LLM's product
+    bia_product = save(bia, 11)[1]  # type: ignore[index]  # Bia gets the LLM's product...
+    assert bia_product != product_id  # ...her own copy, not Ana's row
+    assert row("SELECT name, user_id FROM products WHERE id = %s", bia_product) == (
+        name,
+        UUID(bia),
+    )
 
 
 def test_a_users_category_fix_follows_the_product_only_for_them(monkeypatch):
@@ -392,10 +399,10 @@ def test_upsert_brand_does_not_lock_an_existing_brand():
 
 
 def test_brand_spaces_are_cleaned_and_blank_means_no_brand():
-    brand, name = f"Itambé {uuid4()}", f"Leite {uuid4()}"
+    brand, name, user = f"Itambé {uuid4()}", f"Leite {uuid4()}", new_user()
     with psycopg.connect(DATABASE_URL) as conn:
-        spaced = upsert_product(conn, name, f"  {brand}  ", None, None)
-        blank = upsert_product(conn, f"{name} 2", "   ", None, None)
+        spaced = upsert_product(conn, user, name, f"  {brand}  ", None, None)
+        blank = upsert_product(conn, user, f"{name} 2", "   ", None, None)
     assert row(
         "SELECT b.name FROM products p JOIN brands b ON b.id = p.brand_id WHERE p.id = %s",
         spaced,
@@ -404,10 +411,10 @@ def test_brand_spaces_are_cleaned_and_blank_means_no_brand():
 
 
 def test_unbranded_products_still_dedupe():
-    name = f"Banana prata {uuid4()}"
+    name, user = f"Banana prata {uuid4()}", new_user()
     with psycopg.connect(DATABASE_URL) as conn:
-        a = upsert_product(conn, name, None, None, None)
-        b = upsert_product(conn, name.lower(), None, None, None)
+        a = upsert_product(conn, user, name, None, None, None)
+        b = upsert_product(conn, user, name.lower(), None, None, None)
     assert a == b
     assert row("SELECT brand_id FROM products WHERE id = %s", a) == (None,)
 
@@ -422,13 +429,19 @@ def test_s3_failure_rolls_back_db(monkeypatch):
 
 def test_cached_products_reads_gtins():
     key = f"9{uuid4().int % 10**13:013}"  # unique per run: gtins outlives the tests
+    name = f"Detergente {uuid4()}"
     with psycopg.connect(DATABASE_URL) as conn:
-        pid = upsert_product(conn, f"Detergente {uuid4()}", None, None, None)
         conn.execute(
-            "INSERT INTO gtins (gtin, product_id, category) VALUES (%s, %s, 'LIMPEZA')",
-            (key, pid),
+            """INSERT INTO gtins (gtin, name, brand, package_size, package_unit, category)
+               VALUES (%s, %s, 'Ypê', 500, 'ml', 'LIMPEZA')""",
+            (key, name),
         )
-    assert cached_products([key, "00000000000000"]) == {key: (pid, "LIMPEZA")}
+    assert cached_products([key, "00000000000000"]) == {
+        key: (
+            Product(name=name, brand="Ypê", package_size=500, package_unit="ml"),
+            "LIMPEZA",
+        )
+    }
 
 
 def random_gtin() -> str:
@@ -457,29 +470,46 @@ def save_items(user_id, items, cnpj=None, hour=10):
         ]
 
 
-def test_known_barcode_links_the_cached_product(monkeypatch):
-    monkeypatch.setattr(save_node, "s3", FakeS3())
-    with psycopg.connect(DATABASE_URL) as conn:
-        pid = upsert_product(conn, f"Papel {uuid4()}", None, None, None)
-    assert save_items(
-        new_user(), [Item(raw_description="P HIF", code=random_gtin(), product_id=pid)]
-    ) == [pid]
+def product_of(product_id):
+    return row("SELECT user_id, name FROM products WHERE id = %s", product_id)
 
 
-def test_search_backed_interpretation_enters_the_cache(monkeypatch):
+def test_known_barcode_creates_the_users_own_product_from_the_cache(monkeypatch):
     monkeypatch.setattr(save_node, "s3", FakeS3())
-    code = random_gtin()
+    code, name = random_gtin(), f"Papel {uuid4()}"
+    cached = Item(  # what the lookup node makes of a gtins hit
+        raw_description="P HIF",
+        code=code,
+        product=Product(name=name, brand="Sublime", package_size=12, package_unit="un"),
+    )
+    ana, bia = new_user(), new_user()
+    [ana_product] = save_items(ana, [cached])
+    [bia_product] = save_items(bia, [cached])
+    # Each user gets their own row: nobody can edit or rename the other's product.
+    assert ana_product != bia_product
+    assert product_of(ana_product) == (UUID(ana), name)
+    assert product_of(bia_product) == (UUID(bia), name)
+    assert row("SELECT count(*) FROM gtins WHERE gtin = %s", gtin_key(code)) == (0,)
+
+
+def test_search_backed_interpretation_enters_the_cache_as_values(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    code, name = random_gtin(), f"Papel {uuid4()}"
     item = Item(
         raw_description="P HIF",
         code=code,
-        product=Product(name=f"Papel {uuid4()}"),
+        product=Product(
+            name=name, brand="  Sublime ", package_size=12, package_unit="un"
+        ),
         category="HIGIENE PESSOAL",
         used_search=True,
     )
-    [pid] = save_items(new_user(), [item])
+    save_items(new_user(), [item])
     assert row(
-        "SELECT product_id, category::text FROM gtins WHERE gtin = %s", gtin_key(code)
-    ) == (pid, "HIGIENE PESSOAL")
+        """SELECT name, brand, package_size::int, package_unit, category::text
+           FROM gtins WHERE gtin = %s""",
+        gtin_key(code),
+    ) == (name, "Sublime", 12, "un", "HIGIENE PESSOAL")
 
 
 def test_guess_without_search_stays_out_of_the_cache(monkeypatch):
@@ -507,25 +537,114 @@ def test_a_users_own_product_wins_over_the_cache(monkeypatch):
         cnpj,
         10,
     )
-    with psycopg.connect(DATABASE_URL) as conn:
-        cached = upsert_product(conn, f"Cache {uuid4()}", None, None, None)
-    assert save_items(
-        user_id, [Item(raw_description="X", code=code, product_id=cached)], cnpj, 11
-    ) == [mine]
+    cached = Item(
+        raw_description="X", code=code, product=Product(name=f"Cache {uuid4()}")
+    )
+    assert save_items(user_id, [cached], cnpj, 11) == [mine]
 
 
 def test_cache_conflict_keeps_the_first_entry(monkeypatch):
     monkeypatch.setattr(save_node, "s3", FakeS3())
-    code = random_gtin()
+    code, first, second = random_gtin(), f"Primeiro {uuid4()}", f"Segundo {uuid4()}"
 
     def interpreted(name):
         return Item(
             raw_description="X", code=code, product=Product(name=name), used_search=True
         )
 
-    [first] = save_items(new_user(), [interpreted(f"Primeiro {uuid4()}")])
-    [second] = save_items(new_user(), [interpreted(f"Segundo {uuid4()}")])  # saved fine
-    assert second != first
-    assert row("SELECT product_id FROM gtins WHERE gtin = %s", gtin_key(code)) == (
-        first,
+    save_items(new_user(), [interpreted(first)])
+    [second_product] = save_items(new_user(), [interpreted(second)])  # saved fine
+    assert product_of(second_product)[1] == second
+    assert row("SELECT name FROM gtins WHERE gtin = %s", gtin_key(code)) == (first,)
+
+
+def test_another_users_receipt_never_changes_a_store(monkeypatch):
+    """Same CNPJ, a fake name and address: the other user's store keeps its own data."""
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    cnpj, ana, bia = random_cnpj(), new_user(), new_user()
+
+    def save(user_id, name, address, hour):
+        s = state(user_id)
+        s["data"] = DATA.model_copy(
+            update={
+                "store": Store(name=name, id=cnpj, address=address),
+                "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
+            }
+        )
+        s["store_logo"] = f"https://x.com/{name}.png"
+        save_node.node_save(s)
+        return row("SELECT store_id FROM purchases WHERE id = %s", s["uuid"])[0]  # type: ignore[index]
+
+    real = save(UUID(ana), "Mercado Real", "Rua A", 10)
+    fake = save(bia, "FAKE LTDA", "Rua Falsa", 10)
+    assert real != fake
+    assert row(
+        "SELECT user_id, name, address, logo FROM stores WHERE id = %s", real
+    ) == (UUID(ana), "Mercado Real", "Rua A", "https://x.com/Mercado Real.png")
+    assert row("SELECT user_id, name, address FROM stores WHERE id = %s", fake) == (
+        UUID(bia),
+        "FAKE LTDA",
+        "Rua Falsa",
     )
+    # Ana's next receipt reuses her own row, and may update it (it is hers).
+    assert save(ana, "Mercado Real 2", "Rua B", 11) == real
+    assert row("SELECT name FROM stores WHERE id = %s", real) == ("Mercado Real 2",)
+    assert row("SELECT count(*) FROM stores WHERE cnpj = %s", format_cnpj(cnpj)) == (2,)
+
+
+def test_upsert_product_does_not_lock_an_existing_product():
+    """A save holds its transaction through the S3 upload: a locked product would block (or
+    deadlock) a second receipt of the same user."""
+    user, name = new_user(), f"Leite {uuid4()}"
+    with psycopg.connect(DATABASE_URL) as conn:
+        product_id = upsert_product(conn, user, name, None, None, None)
+    with (
+        psycopg.connect(DATABASE_URL) as first,
+        psycopg.connect(DATABASE_URL) as second,
+    ):
+        upsert_product(first, user, name, None, None, None)  # transaction still open
+        second.execute("SET lock_timeout = '1s'")
+        assert upsert_product(second, user, name, None, None, None) == product_id
+
+
+def test_products_are_unique_per_user_not_global():
+    name, ana, bia = f"Café {uuid4()}", new_user(), new_user()
+    with psycopg.connect(DATABASE_URL) as conn:
+        a = upsert_product(conn, ana, name, "Pilão", 500, "g")
+        b = upsert_product(conn, bia, name, "Pilão", 500, "g")
+        again = upsert_product(conn, ana, name.upper(), "PILÃO", 500, "g")
+    assert a != b and again == a
+
+
+def test_store_logo_is_searched_per_user_never_borrowed(monkeypatch):
+    """A fake name under a real CNPJ must not reach another user's logo: each user's store row is
+    looked at (and searched) on its own."""
+    from workflow.extraction.nodes.store_logo import node as logo_node
+
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    monkeypatch.setattr(logo_node, "TAVILY_API_KEY", "key")
+    searched = []
+    monkeypatch.setattr(
+        logo_node,
+        "find_logo",
+        lambda cnpj, name: searched.append(name) or "https://x/l.png",
+    )
+    cnpj, ana, bia = random_cnpj(), new_user(), new_user()
+
+    def run(user_id, name):
+        s = state(user_id)
+        s["data"] = DATA.model_copy(update={"store": Store(name=name, id=cnpj)})
+        out = logo_node.node_store_logo(s)
+        s.update(out)  # type: ignore[typeddict-item]
+        save_node.node_save(s)
+        return out
+
+    assert run(ana, "Real") == {"store_logo": "https://x/l.png"}
+    assert run(bia, "Falso") == {
+        "store_logo": "https://x/l.png"
+    }  # not skipped: her own row
+    assert searched == ["Real", "Falso"]
+    # A user's second receipt reuses their saved logo, no new search.
+    s2 = state(ana)
+    s2["data"] = DATA.model_copy(update={"store": Store(name="Real", id=cnpj)})
+    assert logo_node.node_store_logo(s2) == {}

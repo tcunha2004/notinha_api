@@ -31,7 +31,8 @@ def logged(client, redis_client, monkeypatch):
 
 def add_store(user_id, name="Assaí"):
     store = q(
-        "INSERT INTO stores (cnpj, name) VALUES (%s, %s) RETURNING id",
+        "INSERT INTO stores (user_id, cnpj, name) VALUES (%s, %s, %s) RETURNING id",
+        user_id,
         random_cnpj(),
         name,
     )[0][0]

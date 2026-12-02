@@ -97,9 +97,14 @@ def test_editing_an_item_recomputes_total_and_status(saved):
     # Picking an existing product links that one; it shows up in the picker's list.
     with psycopg.connect(
         DATABASE_URL
-    ) as conn:  # its own, so an empty database works too
+    ) as conn:  # the user's own, so an empty database works too
+        (user_id,) = conn.execute(
+            "SELECT user_id FROM purchases WHERE id = %s", (pid,)
+        ).fetchone()  # type: ignore[misc]
         other_id = str(
-            save_node.upsert_product(conn, f"Outro {uuid4()}", None, None, None)
+            save_node.upsert_product(
+                conn, user_id, f"Outro {uuid4()}", None, None, None
+            )
         )
     other = next(p for p in client.get("/products").json() if p["id"] == other_id)
     pick = {
@@ -110,6 +115,39 @@ def test_editing_an_item_recomputes_total_and_status(saved):
     }
     body = client.patch(url, json=pick).json()  # 0.5 × 11.80 = 5.90 → adds up again
     assert body["items"][1]["product"]["id"] == other["id"] and body["status"] == "ok"
+
+
+def test_products_are_private_to_their_user(saved, redis_client):
+    client, pid = saved
+    banana = client.get(f"/purchases/{pid}").json()["items"][1]
+    mine = {"name": f"Só meu {uuid4()}"}
+    edit = {"new_product": mine, "quantity": 1, "unit": "UN", "unit_price": 5.9}
+    product = client.patch(f"/purchases/{pid}/items/{banana['id']}", json=edit).json()[
+        "items"
+    ][1]["product"]
+    assert [p["name"] for p in client.get("/products").json()] == [mine["name"]]
+
+    # Another user doesn't see it in the picker, and can't link it to their own item.
+    other = upsert_user(
+        {"sub": f"o-{uuid4()}", "email": "o", "name": "", "picture": ""}
+    )
+    redis_client.set("session:abc", other)
+    assert client.get("/products").json() == []
+    s = state(other)
+    s["data"] = DATA.model_copy(
+        update={"purchase": Purchase(purchased_at=datetime(2025, 4, 1, 9))}
+    )
+    save_node.node_save(s)
+    theirs = client.get(f"/purchases/{s['uuid']}").json()["items"][0]
+    pick = {"product_id": product["id"], "quantity": 1, "unit": "UN", "unit_price": 1}
+    response = client.patch(f"/purchases/{s['uuid']}/items/{theirs['id']}", json=pick)
+    assert response.status_code == 422
+    # The same text typed by them makes THEIR product, a different row.
+    same = {"new_product": mine, "quantity": 1, "unit": "UN", "unit_price": 1}
+    body = client.patch(
+        f"/purchases/{s['uuid']}/items/{theirs['id']}", json=same
+    ).json()
+    assert body["items"][0]["product"]["id"] != product["id"]
 
 
 def test_unknown_product_is_rejected(saved):

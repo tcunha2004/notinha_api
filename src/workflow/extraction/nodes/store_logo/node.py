@@ -62,10 +62,12 @@ def node_store_logo(state: GraphState) -> dict:
     if not TAVILY_API_KEY or not store or not store.id:
         return {}
 
-    # Search once per store: the next receipt from the same CNPJ reuses the saved logo.
+    # Search once per store of the user: their next receipt from the same CNPJ reuses the saved logo.
+    # Never another user's row: a fake name under a real CNPJ must not feed anyone else's logo.
     with connect() as conn:
         row = conn.execute(
-            "SELECT logo FROM stores WHERE cnpj = %s", (store.id,)
+            "SELECT logo FROM stores WHERE user_id = %s AND cnpj = %s",
+            (state["user_id"], store.id),
         ).fetchone()
     if row and row[0]:
         return {}

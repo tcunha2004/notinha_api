@@ -151,6 +151,12 @@ Environment variables of the function:
 Upload looks each valid barcode up in the `gtins` table, and searches the new ones on Tavily.
 A wrong entry is fixed by deleting it (`DELETE FROM gtins WHERE gtin = '0789…'`): the next receipt searches it again.
 
+The cache is the only catalog shared by every user, and it holds the validated values (name, brand, size,
+category), never a row of a user's product. **Stores and products are per user** (`user_id`): each user's save
+creates or reuses their own product from the cache values, and one user's receipt can't rename another's store
+or add products to another's picker. Brands stay global: a brand's identity is its normalized name, so a user
+only chooses the spelling of a brand that is just a name plus a logo the system searches.
+
 ## Database migrations
 
 The schema lives in numbered SQL files, `db/migrations/NNNN_name.sql`, applied in order and recorded in the
@@ -171,6 +177,10 @@ PYTHONPATH=src uv run python -m api.migrate   # applies what is pending; uses DA
   API version or Lambda image starts (the API and the Lambda share one database). The running version keeps
   working while it runs, so a migration must be backward compatible with the code still deployed (add, then
   switch the code, then remove in a later release).
+
+`0006_per_user_catalog` is the exception to "backward compatible": it gives each user their own copy of the shared
+stores and products, and the old code's `ON CONFLICT (cnpj)` no longer exists. Run it and deploy the new API
+and Lambda image together.
 
 ### Adding a migration
 
