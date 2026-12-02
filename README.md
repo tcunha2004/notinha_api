@@ -82,6 +82,34 @@ CI (`.github/workflows/ci.yml`) runs ruff and pytest against a Postgres 17 servi
 
 When Redis is unreachable, routes that need it answer 503 `{"detail": "Unavailable service"}`.
 
+## Sending a receipt (async job)
+
+Reading a receipt takes tens of seconds (two AI calls, searches, S3), and proxies cut long requests, so the
+upload is a **job** the frontend polls. Job state lives in Redis (`invoice_job:<id>`, scoped to the user,
+expires 1 h after its last change).
+
+| Route                               | Result                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `POST /invoice/upload_invoice`      | multipart `image` (JPG/PNG, max 10 MB) -> **202** `{ "job_id" }`; the pipeline runs after it     |
+| `GET /invoice/jobs/{id}`            | `{ status, step, purchase_id?, reason? }`; 404 for an unknown, expired or someone else's job     |
+| `POST /invoice/jobs/{id}/cancel`    | marks it cancelled and answers its state; 404 like above                                       |
+
+- `status`: `processing`, `done` (with `purchase_id`), `failed` or `cancelled`. `step` is the pipeline node
+  running now (`extract`, `lookup`, `interpret`, `store_logo`, `save`, `smart_list_check`).
+- `failed` carries a `reason`: `unreadable`, `invalid`, `duplicate` (plus the existing `purchase_id`),
+  `unavailable` (AI, search or storage throttled, timing out or down: worth trying again) or `unexpected`
+  (logged with its traceback).
+- **Cancel:** the job stops before the next node starts, and `save` checks it right before committing, so a
+  cancelled upload saves nothing. A cancel that arrives after the commit finds the job `done`: the purchase
+  stands and the cancel answers `done`.
+- Bedrock calls time out (5 s connect, 60 s read) and retry once.
+- After a saved purchase the job runs `refresh_smart_list` and `fill_brand_logos` (the list is flagged
+  `refreshing` in `GET /smart_list` meanwhile).
+- **Hosting requirement:** the pipeline runs in the API process **after** the response (a FastAPI background
+  task). That works on a normal long-lived process (uvicorn). Hosts that freeze or stop the CPU once the
+  response is sent (some serverless platforms) would stall it: don't use them for the API. A restart loses the
+  jobs that were running; they expire and the app reports a failure.
+
 ## Database connections
 
 The API and the Lambda keep one pool of Postgres connections per process (`psycopg_pool`, opened on first

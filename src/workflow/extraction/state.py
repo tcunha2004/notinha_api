@@ -1,5 +1,5 @@
-from enum import StrEnum
 from collections.abc import Callable
+from enum import StrEnum
 from typing import NotRequired, TypedDict
 from uuid import UUID
 

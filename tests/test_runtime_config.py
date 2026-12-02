@@ -30,7 +30,10 @@ def test_bedrock_region_comes_from_aws_region(monkeypatch):
 def test_bedrock_calls_have_timeouts_and_bounded_retries(llm):
     config = llm.client.meta.config
     assert (config.connect_timeout, config.read_timeout) == (5, 60)
-    assert (config.retries["mode"], config.retries["total_max_attempts"]) == ("standard", 2)
+    assert (config.retries["mode"], config.retries["total_max_attempts"]) == (
+        "standard",
+        2,
+    )
 
 
 def test_lambda_imports_without_the_api_only_variables():

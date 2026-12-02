@@ -16,12 +16,17 @@ def key(job_id: str) -> str:
 
 def create(r: redis.Redis, user_id: str) -> str:
     job_id = str(uuid4())
-    r.hset(key(job_id), mapping={"user_id": user_id, "status": "processing", "step": "queued"})
+    r.hset(
+        key(job_id),
+        mapping={"user_id": user_id, "status": "processing", "step": "queued"},
+    )
     r.expire(key(job_id), JOB_TTL)
     return job_id
 
 
-def _move(r: redis.Redis, job_id: str, only_from: tuple[str, ...], **fields: str) -> bool:
+def _move(
+    r: redis.Redis, job_id: str, only_from: tuple[str, ...], **fields: str
+) -> bool:
     """Writes `fields` if the job is still in one of the `only_from` states, atomically
     (a cancel and a finish never overwrite each other half way)."""
     k = key(job_id)
@@ -65,10 +70,14 @@ def cancel(r: redis.Redis, job_id: str, user_id: str) -> dict | None:
 
 def done(r: redis.Redis, job_id: str, purchase_id: str) -> None:
     # Also from cancelled: the cancel came after the commit, and the purchase exists.
-    _move(r, job_id, ("processing", "cancelled"), status="done", purchase_id=purchase_id)
+    _move(
+        r, job_id, ("processing", "cancelled"), status="done", purchase_id=purchase_id
+    )
 
 
-def fail(r: redis.Redis, job_id: str, reason: str, purchase_id: str | None = None) -> None:
+def fail(
+    r: redis.Redis, job_id: str, reason: str, purchase_id: str | None = None
+) -> None:
     fields = {"status": "failed", "reason": reason}
     if purchase_id:
         fields["purchase_id"] = purchase_id

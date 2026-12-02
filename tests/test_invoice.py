@@ -28,7 +28,7 @@ def scheduled(monkeypatch):
     calls = []
     monkeypatch.setattr(invoice_router, "fill_brand_logos", lambda: calls.append(1))
     monkeypatch.setattr(
-        invoice_router, "refresh_smart_list", lambda user_id: calls.append(user_id)
+        invoice_router, "refresh_smart_list", lambda user_id, r: calls.append(user_id)
     )
     return calls
 
@@ -100,7 +100,14 @@ def test_upload_answers_202_with_a_job_id_and_the_job_is_done(logged_in, pipelin
     response = post(logged_in)
     assert response.status_code == 202
     job_id = response.json()["job_id"]
-    assert ran == ["extract", "lookup", "interpret", "store_logo", "save", "smart_list_check"]
+    assert ran == [
+        "extract",
+        "lookup",
+        "interpret",
+        "store_logo",
+        "save",
+        "smart_list_check",
+    ]
     body = status_of(logged_in, job_id).json()
     assert body["status"] == "done"
     assert body["purchase_id"]
@@ -165,7 +172,8 @@ def test_saved_purchase_schedules_the_smart_list_then_brand_logos(
 ):
     pipeline()
     post(logged_in)
-    assert scheduled == ["user-1", 1]  # the list first: a failing logo search must not skip it
+    # The list first: a failing logo search must not skip it.
+    assert scheduled == ["user-1", 1]
 
 
 # Each failure gets a reason the frontend has its own message for.
@@ -243,9 +251,7 @@ def test_duplicate_has_the_existing_purchase_id(logged_in, pipeline):
     assert body["purchase_id"] == str(existing)
 
 
-def test_unexpected_errors_are_logged_with_their_traceback(
-    logged_in, pipeline, caplog
-):
+def test_unexpected_errors_are_logged_with_their_traceback(logged_in, pipeline, caplog):
     def boom(_state):
         raise RuntimeError("bug in extract")
 
@@ -259,7 +265,8 @@ def test_unexpected_errors_are_logged_with_their_traceback(
 def cancel_from(redis_client, client):
     """A hook that makes the user press Cancelar at this point of the pipeline."""
 
-    def hook(_state):  # same effect as POST /jobs/{id}/cancel (a request can't nest in a TestClient call)
+    # Same effect as POST /jobs/{id}/cancel (a request can't nest inside a TestClient call).
+    def hook(_state):
         jobs.cancel(redis_client, only_job(redis_client), "user-1")
 
     return hook
@@ -270,12 +277,15 @@ def test_cancel_before_save_stops_before_the_next_node(
 ):
     ran = pipeline(interpret=cancel_from(redis_client, logged_in))
     post(logged_in)
-    assert ran == ["extract", "lookup", "interpret"]  # store_logo and save never started
+    # store_logo and save never started
+    assert ran == ["extract", "lookup", "interpret"]
     assert status_of(logged_in, only_job(redis_client)).json()["status"] == "cancelled"
     assert scheduled == []
 
 
-def test_cancel_during_save_commits_nothing(logged_in, redis_client, pipeline, scheduled):
+def test_cancel_during_save_commits_nothing(
+    logged_in, redis_client, pipeline, scheduled
+):
     # The real save node raises UploadCancelled when its last check says "cancelled".
     def save(state):
         cancel_from(redis_client, logged_in)(state)

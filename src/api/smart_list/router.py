@@ -1,11 +1,15 @@
 """Lista Inteligente: the day's list (written by workflow/smart_list), checking items off and the
 "Falta a nota" warning."""
 
+from typing import Annotated
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Response
+import redis
+from fastapi import APIRouter, Depends, HTTPException, Response
 
+from api.auth.auth import get_redis
+from api.background.smart_list import is_refreshing
 from api.purchases.router import User, _when
 from common.db import connect
 from common.names import brand_key
@@ -83,8 +87,9 @@ def load_smart_list(user_id: str) -> dict:
 
 
 @router.get("")
-def get_smart_list(user_id: User):
-    return load_smart_list(user_id)
+def get_smart_list(user_id: User, r: Annotated[redis.Redis, Depends(get_redis)]):
+    # `refreshing`: a list is being generated right now (after a receipt), so an empty list is not final.
+    return {**load_smart_list(user_id), "refreshing": is_refreshing(r, user_id)}
 
 
 def _require_item(conn: psycopg.Connection, item_id: UUID, user_id: str) -> None:

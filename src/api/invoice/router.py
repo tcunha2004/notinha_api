@@ -75,7 +75,8 @@ async def _run_graph(r: redis.Redis, job_id: str, state: dict) -> bool:
         async for mode, chunk in events:
             if mode == "updates":
                 saved = saved or "save" in chunk
-            elif "result" not in chunk:  # a node is starting (the other event reports its end)
+            # A node is starting (the other kind of "tasks" event reports one's end).
+            elif "result" not in chunk:
                 if not saved and jobs.is_cancelled(r, job_id):
                     return False
                 jobs.set_step(r, job_id, chunk["name"])
@@ -101,7 +102,7 @@ async def run_job(r: redis.Redis, job_id: str, user_id: str, state: dict) -> Non
     jobs.done(r, job_id, str(state["uuid"]))
     # Still after the job is done, so "Processando" waits for neither.
     # The list goes first: it never raises, and a failing logo search would skip whatever runs after it.
-    await asyncio.to_thread(refresh_smart_list, user_id)
+    await asyncio.to_thread(refresh_smart_list, user_id, r)
     await asyncio.to_thread(fill_brand_logos)
 
 
