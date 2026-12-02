@@ -6,21 +6,15 @@ from api.auth.auth import get_redis
 from api.main import api
 
 
-def preflight(client, origin):
-    return client.options(
+def test_no_cors_headers(client):
+    """The browser only talks to the frontend's own origin (/api proxy): no CORS needed."""
+    response = client.options(
         "/auth/me",
-        headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+        },
     )
-
-
-def test_cors_allows_frontend_with_credentials(client):
-    response = preflight(client, "http://localhost:5173")
-    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
-    assert response.headers["access-control-allow-credentials"] == "true"
-
-
-def test_cors_rejects_other_origins(client):
-    response = preflight(client, "https://evil.example")
     assert "access-control-allow-origin" not in response.headers
 
 

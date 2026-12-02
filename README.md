@@ -21,9 +21,15 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
    | `S3_BUCKET_NAME`   | yes      |                                                      |
    | `DATABASE_URL`     | no       | `postgresql://notinha:notinha@localhost:5432/notinha` |
    | `REDIS_URL`        | no       | `redis://localhost:6379/0`                           |
-   | `FRONTEND_ORIGIN`  | no       | `http://localhost:5173`                              |
-   | `COOKIE_SECURE`    | no       | `false` (use `true` on HTTPS)                        |
+   | `COOKIE_SECURE`    | no       | `true` (set `false` for local http only)             |
    | `TAVILY_API_KEY`   | no       | unset = skip the store logo search                   |
+
+   Local development runs over http, so put `COOKIE_SECURE=false` in your `.env` (`.env.example` already
+   does). Leave it unset in production (HTTPS).
+
+   There is no CORS: the frontend serves the API under its own origin (`/api`, a proxy that strips the
+   prefix), so the browser only ever talks to the frontend's origin and the `session` cookie stays
+   first-party (`SameSite=Lax`). See the frontend README for the proxy setup.
 
    `.env.example` has all of them: `cp .env.example .env`. AWS credentials come from boto3's usual
    chain (profile, SSO, role, or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`).

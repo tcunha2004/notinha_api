@@ -1,3 +1,8 @@
+import importlib
+
+from api.config import config
+
+
 def upload_text_file(client):
     return client.post(
         "/invoice/upload_invoice",
@@ -25,6 +30,24 @@ def test_valid_session_passes_auth(client, redis_client):
 
 def login(client):
     return client.post("/auth/google", json={"credential": "valid-token"})
+
+
+def test_cookie_is_secure_when_enabled(client, google_claims, monkeypatch):
+    monkeypatch.setattr("api.auth.auth.COOKIE_SECURE", True)
+    assert "Secure" in login(client).headers["set-cookie"]
+    assert "Secure" in client.post("/auth/logout").headers["set-cookie"]
+
+
+def test_cookie_is_secure_by_default(monkeypatch):
+    monkeypatch.delenv("COOKIE_SECURE")
+    monkeypatch.setattr(
+        "dotenv.load_dotenv", lambda: None
+    )  # a real .env must not leak in
+    try:
+        assert importlib.reload(config).COOKIE_SECURE is True
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config)
 
 
 def test_login_creates_session_and_sets_httponly_cookie(
