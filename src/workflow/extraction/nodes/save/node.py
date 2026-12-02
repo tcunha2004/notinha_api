@@ -1,12 +1,13 @@
 import mimetypes
-import unicodedata
 from typing import cast
 from uuid import UUID
 
 import boto3
 import psycopg
 
-from api.config.config import AWS_REGION, DATABASE_URL, S3_BUCKET_NAME
+from common.db import connect
+from common.names import brand_key
+from common.settings import AWS_REGION, S3_BUCKET_NAME
 from workflow.extraction.nodes.extract.models import Item
 from workflow.extraction.nodes.lookup.node import gtin_key
 from workflow.extraction.state import GraphState
@@ -87,13 +88,6 @@ def remembered_category(
     return row[0] if row else None
 
 
-def brand_key(name: str) -> str:
-    """What makes two spellings the same brand: "Pilão", " PILAO " and "pilão" → "pilao"."""
-    decomposed = unicodedata.normalize("NFKD", name)
-    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return " ".join(plain.casefold().split())
-
-
 def upsert_brand(conn: psycopg.Connection, name: str) -> UUID:
     """Id of the brand with this name (see brand_key), created if new.
     Keeps the first saved spelling."""
@@ -144,7 +138,7 @@ def node_save(state: GraphState) -> dict:
     key = s3_key(state["user_id"], purchase_id, state["media_type"])
 
     # One transaction: commits at the end of the block, rolls back on any exception.
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         store_id = None
         if store and store.id:  # no CNPJ = can't identify the store, leave it null
             row = conn.execute(

@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 from api.auth.auth import get_redis
 from api.main import api
 from api.migrate import migrate
+from common import db
 
 
 @pytest.fixture(autouse=True)
@@ -132,6 +133,9 @@ def test_db(db_server):
     _truncate_all()
     yield TEST_DATABASE_URL
     _truncate_all()
+    if db._pool:  # a test that leaked a pooled connection fails here, not a later test
+        stats = db._pool.get_stats()
+        assert stats["pool_available"] == stats["pool_size"], "pooled connection leaked"
 
 
 @pytest.fixture

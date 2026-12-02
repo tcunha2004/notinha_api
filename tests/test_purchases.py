@@ -12,8 +12,8 @@ from test_save_node import (
 )
 
 from api.auth.auth import upsert_user  # bound before conftest's in-memory patch
-from api.config.config import DATABASE_URL
 from api.purchases import router as purchases_api
+from common.db import DATABASE_URL
 from workflow.extraction.nodes.extract.models import Purchase
 from workflow.extraction.nodes.save import node as save_node
 

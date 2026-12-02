@@ -4,7 +4,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
-from api.config.config import DATABASE_URL
+from common.db import DATABASE_URL
 
 pytestmark = pytest.mark.usefixtures("test_db")
 

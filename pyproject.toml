@@ -16,6 +16,7 @@ dependencies = [
     "langchain-aws>=1.10.0",
     "langgraph>=1.2.24",
     "pillow>=13.0.0",
+    "psycopg-pool>=3.3.3",
     "psycopg[binary]>=3.3.9",
     "python-dotenv>=1.2.4",
     "redis>=8.2.0",

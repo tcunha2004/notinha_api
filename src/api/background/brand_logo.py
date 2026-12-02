@@ -1,9 +1,9 @@
 import logging
 
 import httpx
-import psycopg
 
-from api.config.config import DATABASE_URL, TAVILY_API_KEY
+from common.db import connect
+from common.settings import TAVILY_API_KEY
 from workflow.extraction.nodes.store_logo.node import search_logo
 
 log = logging.getLogger(__name__)
@@ -19,7 +19,7 @@ def fill_brand_logos(limit: int = 20) -> None:
     if not TAVILY_API_KEY:
         return
     # autocommit: each brand is saved on its own, so a later failure doesn't undo it.
-    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+    with connect(autocommit=True) as conn:
         pending = conn.execute(
             "SELECT id, name FROM brands WHERE searched_at IS NULL ORDER BY created_at DESC LIMIT %s",
             (limit,),

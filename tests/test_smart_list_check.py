@@ -7,7 +7,7 @@ import pytest
 from test_save_node import FakeS3, new_user
 from test_smart_list_db import save  # saves a 6 × Leite integral receipt for a user
 
-from api.config.config import DATABASE_URL
+from common.db import DATABASE_URL
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.nodes.smart_list_check import node as check_node
 
@@ -96,9 +96,10 @@ def test_item_that_was_not_listed_is_not_marked(monkeypatch):
 
 
 def test_errors_are_swallowed(monkeypatch):
-    monkeypatch.setattr(
-        check_node, "DATABASE_URL", "postgresql://nobody@127.0.0.1:1/none"
-    )
+    def down():
+        raise psycopg.OperationalError("down")
+
+    monkeypatch.setattr(check_node, "connect", down)
     assert check_node.node_smart_list_check({"uuid": "x", "user_id": "y"}) == {}
 
 

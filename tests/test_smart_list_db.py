@@ -11,7 +11,7 @@ from test_save_node import (
     random_cnpj,
 )
 
-from api.config.config import DATABASE_URL
+from common.db import DATABASE_URL
 from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
     Item,
@@ -21,10 +21,10 @@ from workflow.extraction.nodes.extract.models import (
 )
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.state import MediaType, SaveStatus
-from workflow.smart_list.__main__ import user_ids
 from workflow.smart_list.graph import Graph
 from workflow.smart_list.nodes.group_names import node as group_node
 from workflow.smart_list.nodes.load_history.node import node_load_history
+from workflow.smart_list.run import user_ids
 
 pytestmark = pytest.mark.usefixtures("test_db")
 

@@ -2,9 +2,9 @@ import logging
 import re
 
 import httpx
-import psycopg
 
-from api.config.config import DATABASE_URL, TAVILY_API_KEY
+from common.db import connect
+from common.settings import TAVILY_API_KEY
 from workflow.extraction.state import GraphState
 
 log = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ def node_store_logo(state: GraphState) -> dict:
         return {}
 
     # Search once per store: the next receipt from the same CNPJ reuses the saved logo.
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         row = conn.execute(
             "SELECT logo FROM stores WHERE cnpj = %s", (store.id,)
         ).fetchone()

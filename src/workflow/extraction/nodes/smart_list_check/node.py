@@ -2,7 +2,7 @@ import logging
 
 import psycopg
 
-from api.config.config import DATABASE_URL
+from common.db import connect
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.extraction.state import GraphState
 from workflow.smart_list.names import item_keys
@@ -61,7 +61,7 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
 def node_smart_list_check(state: GraphState) -> dict:
     # The receipt is already saved: the list must never fail the upload.
     try:
-        with psycopg.connect(DATABASE_URL) as conn:  # one transaction
+        with connect() as conn:  # one transaction
             _check_off(conn, state["user_id"], state["uuid"])
     except Exception:
         log.exception("Smart list check failed for purchase %s", state["uuid"])

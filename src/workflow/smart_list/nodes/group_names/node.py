@@ -6,12 +6,11 @@
 import dataclasses
 import logging
 
-import psycopg
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from api.config.config import DATABASE_URL
+from common.db import connect
+from common.names import brand_key
 from workflow.config import GROUPING_LLM as LLM
-from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.nodes.group_names.models import GroupingResponse
 from workflow.smart_list.nodes.group_names.prompts import (
     group_system_prompt,
@@ -55,7 +54,7 @@ def node_group_names(state: GraphState) -> dict:
     when the LLM fails or skips a name, it stays its own item for this run and nothing is saved (retried next run)."""
     user_id = state["user_id"]
     lines = state["lines"]  # type: ignore[typeddict-item]
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         known = {
             name_key: (item_key, item_name)
             for name_key, item_key, item_name in conn.execute(

@@ -5,10 +5,9 @@ from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Response
-from psycopg.rows import dict_row
 
-from api.config.config import DATABASE_URL
 from api.purchases.router import User, _when
+from common.db import connect
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.cycles import MIN_DAYS, StoreTotal, rank_stores
 from workflow.smart_list.names import item_keys
@@ -60,7 +59,7 @@ def _store_totals(
 
 
 def load_smart_list(user_id: str) -> dict:
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:  # type: ignore
+    with connect(dict_rows=True) as conn:
         items = conn.execute(_ITEMS_SQL, (user_id,)).fetchall()
         stores = conn.execute(_STORES_SQL, (user_id,)).fetchall()
         warning = conn.execute(_WARNING_SQL, (user_id,)).fetchone()
@@ -101,7 +100,7 @@ def _require_item(conn: psycopg.Connection, item_id: UUID, user_id: str) -> None
 @router.post("/items/{item_id}/check", status_code=204)
 def check_item(item_id: UUID, user_id: User):
     """Idempotent: the app resends checks made offline."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         _require_item(conn, item_id, user_id)
         conn.execute(
             """INSERT INTO smart_list_checks (user_id, key, amount, measure)
@@ -116,7 +115,7 @@ def check_item(item_id: UUID, user_id: User):
 
 @router.delete("/items/{item_id}/check", status_code=204)
 def uncheck_item(item_id: UUID, user_id: User):
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         _require_item(conn, item_id, user_id)
         conn.execute(
             """DELETE FROM smart_list_checks c USING smart_list_items s
@@ -130,7 +129,7 @@ def uncheck_item(item_id: UUID, user_id: User):
 @router.post("/warning/dismiss", status_code=204)
 def dismiss_warning(user_id: User):
     """ "Não tenho a nota": the checks keep counting as purchases, the warning goes away."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         conn.execute(
             "UPDATE smart_list_checks SET dismissed = true WHERE user_id = %s AND warned",
             (user_id,),
