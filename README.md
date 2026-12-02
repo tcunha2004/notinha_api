@@ -104,8 +104,9 @@ expires 1 h after its last change).
   inserts the new one in the same transaction (so the unique receipt index doesn't refuse the same receipt),
   and removes the old photo from S3 only after the commit (best effort, logged). If the read fails, is
   cancelled, or turns out to be another receipt the user already has (`duplicate`), the old purchase stays
-  untouched. Corrections made to the old purchase's lines are lost; its Lista Inteligente hits carry over to
-  the lines of the same product.
+  untouched. The new purchase keeps the old one's `created_at`. Corrections made to the old purchase's lines
+  are lost. Lista Inteligente: the old lines' hits carry over to the lines of the same product, and the
+  `smart_list_check` node doesn't run its settling again for a re-read (the first read already did it).
 - **Cancel:** the job stops before the next node starts, and `save` checks it right before committing, so a
   cancelled upload saves nothing. The job turns `done` the moment `save` returns, so a cancel after the commit
   answers `done`: the purchase stands (only a cancel landing in the microseconds between the last check and the

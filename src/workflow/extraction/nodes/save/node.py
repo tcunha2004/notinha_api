@@ -1,6 +1,7 @@
 import logging
 import mimetypes
 import unicodedata
+from datetime import datetime
 from typing import cast
 from uuid import UUID
 
@@ -175,10 +176,10 @@ def upsert_product(
 
 def remove_replaced(
     conn: psycopg.Connection, user_id: str, purchase_id: UUID
-) -> tuple[str | None, list[UUID]]:
-    """Deletes the purchase a re-read replaces (its lines go with it). Returns its photo's S3 key and the
-    products of its lines that were smart-list hits. (None, []) when it is not there (anymore) or not
-    the user's: the read is then saved as a plain new purchase."""
+) -> tuple[str | None, datetime | None, list[UUID]]:
+    """Deletes the purchase a re-read replaces (its lines go with it). Returns its photo's S3 key, its
+    creation time and the products of its lines that were smart-list hits. (None, None, []) when it is
+    not there (anymore) or not the user's: the read is then saved as a plain new purchase."""
     hits = [
         r[0]
         for r in conn.execute(
@@ -190,10 +191,11 @@ def remove_replaced(
         )
     ]
     row = conn.execute(
-        "DELETE FROM purchases WHERE id = %s AND user_id = %s RETURNING s3_object_key",
+        """DELETE FROM purchases WHERE id = %s AND user_id = %s
+           RETURNING s3_object_key, created_at""",
         (purchase_id, user_id),
     ).fetchone()
-    return (row[0], hits) if row else (None, [])
+    return (row[0], row[1], hits) if row else (None, None, [])
 
 
 def node_save(state: GraphState) -> dict:
@@ -202,6 +204,7 @@ def node_save(state: GraphState) -> dict:
     purchase_id = state["uuid"]
     key = s3_key(state["user_id"], purchase_id, state["media_type"])
     old_key = None  # photo of the purchase this read replaces
+    created_at = None  # and when it was created: the new purchase keeps it
 
     # One transaction: commits at the end of the block, rolls back on any exception.
     with connect() as conn:
@@ -225,12 +228,16 @@ def node_save(state: GraphState) -> dict:
             ).fetchone()
             store_id = row[0]  # type: ignore[index]
 
+        # created_at stays the old one: it dates a receipt whose date wasn't read and orders the
+        # "Falta a nota" warnings, so a re-read must not make an old purchase look new.
         # A re-read replaces the old purchase in this same transaction: delete first, so the unique index
         # below doesn't see it, and so that anything that fails from here on (a duplicate of ANOTHER
         # purchase, S3, a cancel) rolls the delete back and the old purchase stays.
         hit_products: list[UUID] = []
         if replaced := state.get("replace_purchase_id"):
-            old_key, hit_products = remove_replaced(conn, state["user_id"], replaced)
+            old_key, created_at, hit_products = remove_replaced(
+                conn, state["user_id"], replaced
+            )
 
         # The unique index purchases_receipt_idx (user, store, date/time) is what refuses a repeated
         # receipt, even when two uploads race (the store upsert above already makes the second one
@@ -239,8 +246,8 @@ def node_save(state: GraphState) -> dict:
         for _ in range(3):
             inserted = conn.execute(
                 """INSERT INTO purchases (id, user_id, store_id, purchased_at, total_amount,
-                                          payment_method, s3_object_key, status)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                                          payment_method, s3_object_key, status, created_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, now()))
                    ON CONFLICT (user_id, store_id, purchased_at) DO NOTHING
                    RETURNING id""",
                 (
@@ -252,6 +259,7 @@ def node_save(state: GraphState) -> dict:
                     purchase and purchase.payment_method,
                     key,
                     state["save_status"],  # type: ignore[typeddict-item]
+                    created_at,
                 ),
             ).fetchone()
             if inserted:

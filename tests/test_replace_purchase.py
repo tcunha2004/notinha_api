@@ -247,3 +247,18 @@ def test_owns_purchase_is_true_only_for_the_owner(s3):
     assert owns_purchase(owner, p["uuid"])
     assert not owns_purchase(new_user(), p["uuid"])
     assert not owns_purchase(owner, uuid4())
+
+
+def test_the_new_purchase_keeps_the_creation_time_of_the_replaced_one(s3):
+    # created_at stands in for the date of a receipt whose date wasn't read, and orders the "Falta a
+    # nota" warnings: a re-read must not make an old purchase look new.
+    user_id = new_user()
+    old = saved(user_id)
+    run(
+        "UPDATE purchases SET created_at = '2026-11-01 12:00+00' WHERE id = %s",
+        old["uuid"],
+    )
+    new = reread(user_id, old)
+    save_node.node_save(new)
+    (created,) = row("SELECT created_at FROM purchases WHERE id = %s", new["uuid"])  # type: ignore[misc]
+    assert created.isoformat() == "2026-11-01T12:00:00+00:00"
