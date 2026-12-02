@@ -159,8 +159,9 @@ def node_save(state: GraphState) -> dict:
             store_id = row[0]  # type: ignore[index]
 
         # The unique index purchases_receipt_idx (user, store, date/time) is what refuses a repeated
-        # receipt, even when two uploads race: the second insert waits for the first to commit,
-        # then conflicts. ON CONFLICT keeps the transaction usable (no rollback needed to read).
+        # receipt, even when two uploads race (the store upsert above already makes the second one
+        # wait for the first to commit; the index is the guarantee). ON CONFLICT keeps the
+        # transaction usable (no rollback needed to read).
         inserted = conn.execute(
             """INSERT INTO purchases (id, user_id, store_id, purchased_at, total_amount,
                                       payment_method, s3_object_key, status)

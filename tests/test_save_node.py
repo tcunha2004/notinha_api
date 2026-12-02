@@ -171,9 +171,8 @@ def test_concurrent_saves_of_the_same_receipt_make_one_purchase(monkeypatch):
 
     class SlowS3(FakeS3):
         def put_object(self, **kw):
-            time.sleep(
-                0.5
-            )  # keeps the first transaction open while the second one runs
+            # Keeps the first transaction open while the second one runs.
+            time.sleep(0.5)
             super().put_object(**kw)
 
     s3 = SlowS3()
