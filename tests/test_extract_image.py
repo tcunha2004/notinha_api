@@ -3,6 +3,7 @@ import io
 import os
 from uuid import uuid4
 
+import pytest
 from PIL import Image
 
 from workflow.extraction.nodes.extract import node as extract_node
@@ -14,6 +15,7 @@ from workflow.extraction.nodes.extract.models import (
 from workflow.extraction.nodes.extract.node import (
     MAX_LLM_IMAGE_BYTES,
     MAX_LLM_IMAGE_SIDE,
+    UnreadableInvoice,
     _fit_for_llm,
 )
 from workflow.extraction.state import MediaType
@@ -79,6 +81,24 @@ def test_palette_png_with_transparency_becomes_rgb_jpeg():
     pal = Image.new("P", (50, 50))
     img, _, _ = fit(encode(pal, "PNG", transparency=0))
     assert img.mode == "RGB"
+
+
+def test_16_bit_grayscale_png_is_scaled_not_clipped():
+    gray = Image.new("I;16", (256, 1))
+    gray.putdata([x * 256 for x in range(256)])  # 0 .. 65280
+    img, _, _ = fit(encode(gray, "PNG"))
+    assert img.getpixel((10, 0))[0] < 30 and img.getpixel((128, 0))[0] in range(
+        110, 145
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"", b"not an image", encode(Image.new("RGB", (400, 400), "red"), "JPEG")[:300]],
+)
+def test_undecodable_bytes_are_unreadable_not_a_crash(data):
+    with pytest.raises(UnreadableInvoice):
+        _fit_for_llm(data)
 
 
 def test_small_image_is_not_upscaled():

@@ -31,7 +31,12 @@ def _fit_for_llm(image: bytes) -> tuple[bytes, str]:
     """Bedrock rejects images over 3.75 MB or 8000 px, and phone photos often are.
     Always send a JPEG of at most 1568 px on the long edge (Claude downscales to that
     anyway). The original (full size) is still what gets saved to S3."""
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(image)))
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(image)))
+    except (OSError, Image.DecompressionBombError) as e:  # corrupt, truncated, huge
+        raise UnreadableInvoice("The image file could not be read") from e
+    if img.mode.startswith("I"):  # 16-bit gray: convert("RGB") would clip to white
+        img = img.point(lambda v: v / 256).convert("L")
     if img.has_transparency_data:  # JPEG has no alpha: flatten onto white, not black
         rgba = img.convert("RGBA")
         img = Image.new("RGB", rgba.size, "white")
