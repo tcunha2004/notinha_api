@@ -283,6 +283,13 @@ def test_items_carry_the_previous_purchase_unit_price(saved, redis_client):
     assert lines[-1]["previous_unit_price"] is None
 
 
+def test_the_purchases_list_is_gzipped(saved):
+    client, pid = saved
+    r = client.get("/purchases", headers={"Accept-Encoding": "gzip"})
+    assert r.headers["content-encoding"] == "gzip"
+    assert r.json()[0]["id"] == pid
+
+
 def test_previous_unit_price_is_the_first_priced_line_of_the_moment_before():
     """An unpriced line is skipped, and a purchase at the same date/time (another store) is not before."""
     sub = f"sub-{uuid4()}"

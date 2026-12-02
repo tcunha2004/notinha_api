@@ -5,6 +5,7 @@ import psycopg
 import redis
 import redis.exceptions
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from api.auth.auth import router as auth_router
@@ -26,6 +27,9 @@ async def lifespan(app: FastAPI):
 
 
 api = FastAPI(title="Notinha API", lifespan=lifespan)
+# The app loads every purchase with its lines at start: megabytes of JSON after a few years of weekly
+# receipts (2.5 MB for 156 receipts), ~8x smaller gzipped. Level 6: 14 ms for that, the default 9 takes 56.
+api.add_middleware(GZipMiddleware, compresslevel=6)
 api.include_router(auth_router)
 api.include_router(invoice_router)
 api.include_router(purchases_router)
