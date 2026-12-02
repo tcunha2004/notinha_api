@@ -1,5 +1,9 @@
--- Runs automatically ONLY on the first start of the Postgres container (empty volume).
--- After changing this file: `docker compose down -v && docker compose up -d` (wipes the data).
+-- The complete CURRENT schema. The compose Postgres runs it automatically ONLY on its first start
+-- (empty volume), so a new database is born up to date. Existing databases change through
+-- db/migrations/ (`PYTHONPATH=src uv run python -m api.migrate`), never by re-running this file.
+--
+-- Every migration must also be reflected here, and listed in schema_version at the bottom:
+-- tests/test_migrate.py fails when this file and baseline + migrations disagree.
 
 CREATE TABLE users (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -139,3 +143,14 @@ CREATE TABLE smart_list_names (
     item_name text NOT NULL,  -- item name for display
     PRIMARY KEY (user_id, name_key)
 );
+
+-- Which migrations (db/migrations/*.sql) this schema already includes.
+CREATE TABLE schema_version (
+    version    text PRIMARY KEY,  -- migration file name without .sql
+    applied_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version (version) VALUES
+    ('0001_baseline'),
+    ('0002_smart_list'),
+    ('0003_gtin_cache'),
+    ('0004_smart_list_v2');

@@ -9,12 +9,7 @@ import pytest
 from api.background import brand_logo
 from api.config.config import DATABASE_URL
 
-try:
-    psycopg.connect(DATABASE_URL, connect_timeout=2).close()
-except psycopg.OperationalError:
-    pytest.skip(
-        "Postgres not running (docker compose up -d postgres)", allow_module_level=True
-    )
+pytestmark = pytest.mark.usefixtures("test_db")
 
 
 @pytest.fixture

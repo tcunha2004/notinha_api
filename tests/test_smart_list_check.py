@@ -3,12 +3,15 @@
 from datetime import datetime
 
 import psycopg
+import pytest
 from test_save_node import FakeS3, new_user
 from test_smart_list_db import save  # saves a 6 × Leite integral receipt for a user
 
 from api.config.config import DATABASE_URL
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.nodes.smart_list_check import node as check_node
+
+pytestmark = pytest.mark.usefixtures("test_db")
 
 
 def q(sql, *args):

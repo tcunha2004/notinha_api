@@ -24,12 +24,7 @@ from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.nodes.save.node import brand_key, upsert_brand, upsert_product
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
 
-try:
-    psycopg.connect(DATABASE_URL, connect_timeout=2).close()
-except psycopg.OperationalError:
-    pytest.skip(
-        "Postgres not running (docker compose up -d postgres)", allow_module_level=True
-    )
+pytestmark = pytest.mark.usefixtures("test_db")
 
 
 def random_cnpj() -> str:
