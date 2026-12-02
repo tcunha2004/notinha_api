@@ -24,6 +24,10 @@ class DuplicatePurchase(Exception):
         self.purchase_id = purchase_id
 
 
+class UploadCancelled(Exception):
+    """The user cancelled the upload before the purchase was committed: nothing is saved."""
+
+
 def s3_key(user_id: str, purchase_id: UUID, media_type: str) -> str:
     """Where the invoice image lives inside the bucket (S3_BUCKET_NAME in .env)."""
     extension = mimetypes.guess_extension(media_type) or ""
@@ -251,10 +255,19 @@ def node_save(state: GraphState) -> dict:
             )
 
         # Upload last, still inside the transaction: if S3 fails, the rows above roll back.
+        cancelled = state.get("is_cancelled") or (lambda: False)
+        if cancelled():  # nothing to undo yet: skip the upload
+            raise UploadCancelled
         s3.put_object(
             Bucket=S3_BUCKET_NAME,
             Key=key,
             Body=state["image"],
             ContentType=state["media_type"],
         )
+        # The last word before the commit: a cancel that came during the upload wins, and rolls back.
+        # ponytail: a cancel landing between this check and the commit (microseconds) still saves;
+        # the job then ends "done" and the frontend shows the purchase.
+        if cancelled():
+            s3.delete_object(Bucket=S3_BUCKET_NAME, Key=key)
+            raise UploadCancelled
     return {}

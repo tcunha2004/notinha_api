@@ -65,6 +65,9 @@ class FakeS3:
             raise RuntimeError("S3 down")
         self.keys.append(kw["Key"])
 
+    def delete_object(self, **kw):
+        self.keys.remove(kw["Key"])
+
 
 def new_user():
     sub = f"sub-{uuid4()}"
@@ -437,6 +440,38 @@ def test_s3_failure_rolls_back_db(monkeypatch):
     with pytest.raises(RuntimeError):
         save_node.node_save(s)
     assert row("SELECT count(*) FROM purchases WHERE id = %s", s["uuid"]) == (0,)
+
+
+def test_cancel_before_the_upload_saves_nothing(monkeypatch):
+    s3 = FakeS3()
+    monkeypatch.setattr(save_node, "s3", s3)
+    s = state(new_user()) | {"is_cancelled": lambda: True}
+    with pytest.raises(save_node.UploadCancelled):
+        save_node.node_save(s)
+    assert row("SELECT count(*) FROM purchases WHERE id = %s", s["uuid"]) == (0,)
+    assert s3.keys == []
+
+
+def test_cancel_during_the_upload_does_not_commit(monkeypatch):
+    # The user cancels while the photo goes to S3: the check right before the commit refuses it.
+    cancelled = []
+    s3 = FakeS3()
+    put = s3.put_object
+    s3.put_object = lambda **kw: (put(**kw), cancelled.append(1))  # type: ignore[method-assign]
+    monkeypatch.setattr(save_node, "s3", s3)
+    s = state(new_user()) | {"is_cancelled": lambda: bool(cancelled)}
+    with pytest.raises(save_node.UploadCancelled):
+        save_node.node_save(s)
+    assert row("SELECT count(*) FROM purchases WHERE id = %s", s["uuid"]) == (0,)
+    assert row("SELECT count(*) FROM purchase_items") == (0,)
+    assert s3.keys == []  # the image is removed too
+
+
+def test_not_cancelled_still_saves(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    s = state(new_user()) | {"is_cancelled": lambda: False}
+    save_node.node_save(s)
+    assert row("SELECT count(*) FROM purchases WHERE id = %s", s["uuid"]) == (1,)
 
 
 def test_cached_products_reads_gtins():

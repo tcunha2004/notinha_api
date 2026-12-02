@@ -1,4 +1,5 @@
 from enum import StrEnum
+from collections.abc import Callable
 from typing import NotRequired, TypedDict
 from uuid import UUID
 
@@ -27,3 +28,5 @@ class GraphState(TypedDict):
     search_results: NotRequired[dict[str, list[dict]]]
     save_status: NotRequired[SaveStatus]
     store_logo: NotRequired[str]
+    # Set by the upload job: the save node asks it right before committing.
+    is_cancelled: NotRequired[Callable[[], bool]]
