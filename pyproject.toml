@@ -1,7 +1,7 @@
 [project]
 name = "notinha-api"
 version = "0.1.0"
-description = "Add your description here"
+description = "FastAPI backend for Notinha: reads Brazilian supermarket receipts from a photo"
 readme = "README.md"
 authors = [
     { name = "tcunha2004", email = "tcunha2004@gmail.com" }
@@ -9,7 +9,6 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "boto3>=1.44.10",
-    "dotenv>=0.9.9",
     "fastapi[standard]>=0.165.0",
     "google-auth[requests]>=2.63.1",
     "httpx>=0.28.1",

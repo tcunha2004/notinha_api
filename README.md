@@ -14,14 +14,19 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
 
 2. Create `.env` in this folder:
 
-   | Key               | Required | Default                    |
-   | ----------------- | -------- | -------------------------- |
-   | `GOOGLE_CLIENT_ID`| yes      |                            |
-   | `AWS_REGION`      | yes      |                            |
-   | `S3_BUCKET_NAME`  | yes      |                            |
-   | `REDIS_URL`       | no       | `redis://localhost:6379/0` |
-   | `FRONTEND_ORIGIN` | no       | `http://localhost:5173`    |
-   | `COOKIE_SECURE`   | no       | `false` (use `true` on HTTPS) |
+   | Key                | Required | Default                                              |
+   | ------------------ | -------- | ---------------------------------------------------- |
+   | `GOOGLE_CLIENT_ID` | yes      |                                                      |
+   | `AWS_REGION`       | yes      |                                                      |
+   | `S3_BUCKET_NAME`   | yes      |                                                      |
+   | `DATABASE_URL`     | no       | `postgresql://notinha:notinha@localhost:5432/notinha` |
+   | `REDIS_URL`        | no       | `redis://localhost:6379/0`                           |
+   | `FRONTEND_ORIGIN`  | no       | `http://localhost:5173`                              |
+   | `COOKIE_SECURE`    | no       | `false` (use `true` on HTTPS)                        |
+   | `TAVILY_API_KEY`   | no       | unset = skip the store logo search                   |
+
+   `.env.example` has all of them: `cp .env.example .env`. AWS credentials come from boto3's usual
+   chain (profile, SSO, role, or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`).
 
 3. Start the API (serves on http://localhost:8000):
 
@@ -45,7 +50,7 @@ Tests use `fakeredis` and a patched Google verifier, so they need neither Redis 
 | `GET /auth/me`     | Current user, or 401                                         |
 | `POST /auth/logout`| 204, deletes the session and the cookie                      |
 
-When Redis is unreachable, routes that need it answer 503 `{"detail": "Serviço indisponível"}`.
+When Redis is unreachable, routes that need it answer 503 `{"detail": "Unavailable service"}`.
 
 ## Lista Inteligente (cron diário)
 

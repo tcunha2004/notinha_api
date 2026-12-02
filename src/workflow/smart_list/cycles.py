@@ -3,7 +3,7 @@
 import statistics
 from dataclasses import dataclass
 from datetime import date, timedelta
-from itertools import groupby
+from itertools import groupby, pairwise
 
 MIN_DAYS = 3  # purchases on different days before an item is predictable
 CAP = 3  # a misread quantity delays the item at most this many median gaps
@@ -82,7 +82,7 @@ def forecast(buys: list[Buy]) -> Forecast | None:
     buys = merge_by_day(buys)
     if len(buys) < MIN_DAYS:
         return None
-    pairs = list(zip(buys, buys[1:]))
+    pairs = list(pairwise(buys))
     gaps = [(b.day - a.day).days for a, b in pairs]
     usual = statistics.median(gaps)
     # (buy, gap until the next buy) for the latest normal gaps. 3+ buys always leave 2+ of them.
@@ -115,7 +115,7 @@ def shopping_gap(days: list[date], today: date) -> float:
     recent = sorted({d for d in days if today - timedelta(days=90) <= d <= today})
     if len(recent) < 2:
         return DEFAULT_GAP
-    return statistics.median((b - a).days for a, b in zip(recent, recent[1:]))
+    return statistics.median((b - a).days for a, b in pairwise(recent))
 
 
 def trip_days(purchase_days: list[tuple[date, int]]) -> list[date]:
