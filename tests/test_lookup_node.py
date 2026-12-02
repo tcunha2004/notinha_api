@@ -5,7 +5,12 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from workflow.extraction.nodes.extract.models import ExtractionOutput, Item, ItemCategory, TranscribedItem
+from workflow.extraction.nodes.extract.models import (
+    ExtractionOutput,
+    Item,
+    ItemCategory,
+    TranscribedItem,
+)
 from workflow.extraction.nodes.lookup import node as lookup_node
 from workflow.extraction.nodes.lookup.node import gtin_key
 
@@ -40,24 +45,40 @@ def run(monkeypatch, codes, cache=None, search=None, key="key"):
 
     def fake_search(code):
         searched.append(code)
-        return search(code) if search else [{"title": f"Produto {code}", "content": "..."}]
+        return (
+            search(code) if search else [{"title": f"Produto {code}", "content": "..."}]
+        )
 
     monkeypatch.setattr(lookup_node, "TAVILY_API_KEY", key)
     monkeypatch.setattr(lookup_node, "search_gtin", fake_search)
-    monkeypatch.setattr(lookup_node, "cached_products", lambda keys: {k: v for k, v in (cache or {}).items() if k in keys})
-    data = ExtractionOutput(items=[TranscribedItem(raw_description=f"L{n}", code=c) for n, c in enumerate(codes)])
+    monkeypatch.setattr(
+        lookup_node,
+        "cached_products",
+        lambda keys: {k: v for k, v in (cache or {}).items() if k in keys},
+    )
+    data = ExtractionOutput(
+        items=[
+            TranscribedItem(raw_description=f"L{n}", code=c)
+            for n, c in enumerate(codes)
+        ]
+    )
     return lookup_node.node_lookup({"data": data}), searched  # type: ignore[arg-type]
 
 
 def test_lines_become_items(monkeypatch):
     result, _ = run(monkeypatch, ["74933"])
     [item] = result["data"].items
-    assert isinstance(item, Item) and (item.raw_description, item.code) == ("L0", "74933")
+    assert isinstance(item, Item) and (item.raw_description, item.code) == (
+        "L0",
+        "74933",
+    )
 
 
 def test_cache_hit_links_product_and_skips_search(monkeypatch):
     pid = uuid4()
-    result, searched = run(monkeypatch, [SUBLIME], cache={"07896061900167": (pid, "HIGIENE PESSOAL")})
+    result, searched = run(
+        monkeypatch, [SUBLIME], cache={"07896061900167": (pid, "HIGIENE PESSOAL")}
+    )
     [item] = result["data"].items
     assert (item.product_id, item.category) == (pid, ItemCategory.HIGIENE)
     assert searched == [] and result["search_results"] == {}
@@ -66,13 +87,20 @@ def test_cache_hit_links_product_and_skips_search(monkeypatch):
 def test_cached_category_can_be_null(monkeypatch):
     pid = uuid4()
     result, _ = run(monkeypatch, [SUBLIME], cache={"07896061900167": (pid, None)})
-    assert (result["data"].items[0].product_id, result["data"].items[0].category) == (pid, None)
+    assert (result["data"].items[0].product_id, result["data"].items[0].category) == (
+        pid,
+        None,
+    )
 
 
 def test_misses_are_searched_once_per_code(monkeypatch):
-    result, searched = run(monkeypatch, [SUBLIME, SUBLIME, SUBLIME, "74933", "40141115416"])
+    result, searched = run(
+        monkeypatch, [SUBLIME, SUBLIME, SUBLIME, "74933", "40141115416"]
+    )
     assert searched == [SUBLIME]
-    assert result["search_results"] == {"07896061900167": [{"title": f"Produto {SUBLIME}", "content": "..."}]}
+    assert result["search_results"] == {
+        "07896061900167": [{"title": f"Produto {SUBLIME}", "content": "..."}]
+    }
 
 
 def test_search_failure_keeps_going(monkeypatch):
@@ -95,17 +123,30 @@ def test_no_valid_codes_skips_cache_and_search(monkeypatch):
 
     monkeypatch.setattr(lookup_node, "cached_products", no_db)
     monkeypatch.setattr(lookup_node, "search_gtin", no_db)
-    data = ExtractionOutput(items=[TranscribedItem(raw_description="PAO FRANC", code="74933"), TranscribedItem(raw_description="BANANA")])
+    data = ExtractionOutput(
+        items=[
+            TranscribedItem(raw_description="PAO FRANC", code="74933"),
+            TranscribedItem(raw_description="BANANA"),
+        ]
+    )
     result = lookup_node.node_lookup({"data": data})  # type: ignore[arg-type]
     assert [type(i) for i in result["data"].items] == [Item, Item]
     assert result["search_results"] == {}
 
 
 def test_search_gtin_trims_tavily_results(monkeypatch):
-    body = {"results": [{"title": "Papel Sublime", "content": "x" * 400, "url": "u"}, {"title": None}]}
+    body = {
+        "results": [
+            {"title": "Papel Sublime", "content": "x" * 400, "url": "u"},
+            {"title": None},
+        ]
+    }
     monkeypatch.setattr(
-        lookup_node.httpx, "post",
-        lambda url, **kw: httpx.Response(200, json=body, request=httpx.Request("POST", url)),
+        lookup_node.httpx,
+        "post",
+        lambda url, **kw: httpx.Response(
+            200, json=body, request=httpx.Request("POST", url)
+        ),
     )
     assert lookup_node.search_gtin(SUBLIME) == [
         {"title": "Papel Sublime", "content": "x" * 300},

@@ -36,14 +36,28 @@ def node_compute_cycles(state: GraphState) -> dict:
     items = []
     for key, lines in by_key.items():
         buys = [
-            Buy(l.at.date(), *(measure(l.quantity, l.unit, l.package_size, l.package_unit) or (None, None)))
+            Buy(
+                l.at.date(),
+                *(
+                    measure(l.quantity, l.unit, l.package_size, l.package_unit)
+                    or (None, None)
+                ),
+            )
             for l in lines
         ]
-        buys += [Buy(c.at.date(), c.amount, c.measure) for c in state["checks"] if c.key == key]  # type: ignore[typeddict-item]
+        buys += [
+            Buy(c.at.date(), c.amount, c.measure)
+            for c in state["checks"]
+            if c.key == key
+        ]  # type: ignore[typeddict-item]
         f = forecast(buys)
         if not f or abandoned(f, today, trips) or not on_list(f, upcoming, gap):
             continue
         quantity, unit = _typical(lines)
         category = next((l.category for l in reversed(lines) if l.category), None)
-        items.append(ListItem(key, lines[-1].name, category, quantity, unit, f, urgency(f, today)))
+        items.append(
+            ListItem(
+                key, lines[-1].name, category, quantity, unit, f, urgency(f, today)
+            )
+        )
     return {"items": sorted(items, key=lambda i: -i.urgency)}

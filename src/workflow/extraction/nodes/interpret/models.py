@@ -31,4 +31,6 @@ class Interpretation(BaseModel):
 class InterpretationResponse(BaseModel):
     """Standardize the product of every given item"""
 
-    items: list[Interpretation] = Field(default_factory=list, description="One entry per given item")
+    items: list[Interpretation] = Field(
+        default_factory=list, description="One entry per given item"
+    )

@@ -14,7 +14,13 @@ RECENT = 8  # the rhythm comes from this many latest normal gaps, so a habit cha
 MAX_CV = 0.4
 MIN_TRIP_LINES = 5  # a shopping trip; a bakery or pharmacy receipt is smaller
 
-_UNITS = {"KG": (1000, "g"), "G": (1, "g"), "L": (1000, "ml"), "ML": (1, "ml"), "UN": (1, "un")}
+_UNITS = {
+    "KG": (1000, "g"),
+    "G": (1, "g"),
+    "L": (1000, "ml"),
+    "ML": (1, "ml"),
+    "UN": (1, "un"),
+}
 
 
 @dataclass(frozen=True)
@@ -61,7 +67,10 @@ def merge_by_day(buys: list[Buy]) -> list[Buy]:
     merged = []
     for day, group in groupby(sorted(buys, key=lambda b: b.day), key=lambda b: b.day):
         same = list(group)
-        comparable = all(b.amount is not None for b in same) and len({b.measure for b in same}) == 1
+        comparable = (
+            all(b.amount is not None for b in same)
+            and len({b.measure for b in same}) == 1
+        )
         amount = sum(b.amount for b in same) if comparable else None  # type: ignore[misc]
         merged.append(Buy(day, amount, same[0].measure if comparable else None))
     return merged
@@ -83,7 +92,9 @@ def forecast(buys: list[Buy]) -> Forecast | None:
         return None
     median_gap = statistics.median(normal)
     last = buys[-1].day
-    comparable = all(b.amount is not None for b in buys) and len({b.measure for b in buys}) == 1
+    comparable = (
+        all(b.amount is not None for b in buys) and len({b.measure for b in buys}) == 1
+    )
     # Each normal gap says how fast the amount bought at its start was used; the median shrugs off a misread.
     rate = statistics.median(a.amount / g for a, g in recent) if comparable else 0  # type: ignore[operator]
     days = buys[-1].amount / rate if rate > 0 else median_gap  # type: ignore[operator]
@@ -92,7 +103,9 @@ def forecast(buys: list[Buy]) -> Forecast | None:
         last=last,
         expected=last + timedelta(days=round(days)),
         interval_days=median_gap,
-        typical_amount=statistics.median(b.amount for b in buys) if comparable else None,  # type: ignore[type-var]
+        typical_amount=statistics.median(b.amount for b in buys)
+        if comparable
+        else None,  # type: ignore[type-var]
         measure=buys[-1].measure if comparable else None,
     )
 
@@ -143,7 +156,12 @@ def item_cost(
     measure: str | None,
 ) -> float:
     """What the typical quantity would cost at the price of this line."""
-    if typical_amount and line_amount and line_amount[1] == measure and line_amount[0] > 0:
+    if (
+        typical_amount
+        and line_amount
+        and line_amount[1] == measure
+        and line_amount[0] > 0
+    ):
         return line_total / line_amount[0] * typical_amount
     return line_total
 
@@ -152,6 +170,10 @@ def rank_stores(totals: list[StoreTotal]) -> tuple[list[StoreTotal], float | Non
     """Stores best first (most items covered, then cheapest) and how much the best one saves.
     Savings only compare stores that cover the same number of items."""
     ranked = sorted(totals, key=lambda s: (-s.covered, s.total))
-    if len(ranked) < 2 or not ranked[0].covered or ranked[1].covered != ranked[0].covered:
+    if (
+        len(ranked) < 2
+        or not ranked[0].covered
+        or ranked[1].covered != ranked[0].covered
+    ):
         return ranked, None
     return ranked, round(ranked[1].total - ranked[0].total, 2)

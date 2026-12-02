@@ -5,6 +5,7 @@ from typing import Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.types import Command
 from PIL import Image, ImageOps
+
 from workflow.config import LLM
 from workflow.extraction.nodes.extract.models import ExtractionResponse
 from workflow.extraction.nodes.extract.prompts import (
@@ -79,5 +80,6 @@ def node_extract_data(state: GraphState) -> Command[Literal["extract", "lookup"]
         return Command(update={"extraction_tries": tries}, goto="extract")
 
     return Command(
-        update={"data": response.data, "save_status": SaveStatus.OK}, goto="lookup"  # type: ignore
+        update={"data": response.data, "save_status": SaveStatus.OK},
+        goto="lookup",  # type: ignore
     )

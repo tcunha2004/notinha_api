@@ -27,9 +27,18 @@ def node_save_list(state: GraphState) -> dict:
                        interval_days = EXCLUDED.interval_days, last_bought_at = EXCLUDED.last_bought_at,
                        urgency = EXCLUDED.urgency, prices = EXCLUDED.prices, created_at = now()""",
                 (
-                    user_id, i.key, i.name, i.category, i.typical_quantity, i.typical_unit,
-                    i.forecast.typical_amount, i.forecast.measure, i.forecast.interval_days,
-                    i.forecast.last, i.urgency, Jsonb(i.prices),
+                    user_id,
+                    i.key,
+                    i.name,
+                    i.category,
+                    i.typical_quantity,
+                    i.typical_unit,
+                    i.forecast.typical_amount,
+                    i.forecast.measure,
+                    i.forecast.interval_days,
+                    i.forecast.last,
+                    i.urgency,
+                    Jsonb(i.prices),
                 ),
             )
         conn.execute(

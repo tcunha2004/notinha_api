@@ -2,8 +2,9 @@ import logging
 
 import httpx
 import psycopg
-from workflow.extraction.nodes.store_logo.node import search_logo
+
 from api.config.config import DATABASE_URL, TAVILY_API_KEY
+from workflow.extraction.nodes.store_logo.node import search_logo
 
 log = logging.getLogger(__name__)
 

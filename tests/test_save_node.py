@@ -6,6 +6,11 @@ from uuid import uuid4
 import psycopg
 import pytest
 
+from api.auth.auth import (  # bound before conftest's in-memory patch
+    load_user,
+    upsert_user,
+)
+from api.config.config import DATABASE_URL
 from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
     Item,
@@ -18,8 +23,6 @@ from workflow.extraction.nodes.lookup.node import cached_products, gtin_key
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.nodes.save.node import brand_key, upsert_brand, upsert_product
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
-from api.auth.auth import load_user, upsert_user  # bound before conftest's in-memory patch
-from api.config.config import DATABASE_URL
 
 try:
     psycopg.connect(DATABASE_URL, connect_timeout=2).close()
@@ -27,6 +30,7 @@ except psycopg.OperationalError:
     pytest.skip(
         "Postgres not running (docker compose up -d postgres)", allow_module_level=True
     )
+
 
 def random_cnpj() -> str:
     """A fresh valid CNPJ per run: exactly one of the 100 possible check-digit suffixes passes."""
@@ -188,7 +192,9 @@ def test_links_items_to_products(monkeypatch):
                             package_unit="g",
                         ),
                     ),
-                    Item(raw_description="XPTO", code="999"),  # LLM couldn't interpret it
+                    Item(
+                        raw_description="XPTO", code="999"
+                    ),  # LLM couldn't interpret it
                 ],
             }
         )
@@ -210,7 +216,10 @@ def test_links_items_to_products(monkeypatch):
     # Another store, unknown code: found by name + brand + size + unit.
     assert save(store_b, 12, name, code="777") == [product_id, None]
     # Casing doesn't matter, and the first saved casing is kept.
-    assert save(store_b, 13, name.upper(), code="888", brand="TIO JOÃO") == [product_id, None]
+    assert save(store_b, 13, name.upper(), code="888", brand="TIO JOÃO") == [
+        product_id,
+        None,
+    ]
 
     assert row("SELECT count(*) FROM products WHERE name ILIKE %s", f"{name}%") == (1,)
     assert row(
@@ -230,12 +239,17 @@ def test_a_users_rename_follows_the_code_only_for_them(monkeypatch):
                 "store": Store(name="Mercado", id=cnpj),
                 "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
                 "items": [
-                    Item(raw_description="FEIJAO", code="001", product=Product(name=name))
+                    Item(
+                        raw_description="FEIJAO", code="001", product=Product(name=name)
+                    )
                 ],
             }
         )
         save_node.node_save(s)
-        return row("SELECT id, product_id FROM purchase_items WHERE purchase_id = %s", s["uuid"])
+        return row(
+            "SELECT id, product_id FROM purchase_items WHERE purchase_id = %s",
+            s["uuid"],
+        )
 
     ana, bia = new_user(), new_user()
     item_id, product_id = save(ana, 10)  # type: ignore[misc]
@@ -243,7 +257,10 @@ def test_a_users_rename_follows_the_code_only_for_them(monkeypatch):
     # Ana renames her item (what PATCH /items does): it now points to another product.
     with psycopg.connect(DATABASE_URL) as conn:
         renamed = save_node.upsert_product(conn, f"{name} da vovó", None, None, None)
-        conn.execute("UPDATE purchase_items SET product_id = %s WHERE id = %s", (renamed, item_id))
+        conn.execute(
+            "UPDATE purchase_items SET product_id = %s WHERE id = %s",
+            (renamed, item_id),
+        )
 
     assert save(ana, 11)[1] == renamed  # type: ignore[index]  # her next receipt follows her rename
     assert save(bia, 11)[1] == product_id  # type: ignore[index]  # Bia gets the LLM's product
@@ -260,8 +277,14 @@ def test_a_users_category_fix_follows_the_product_only_for_them(monkeypatch):
                 "store": Store(name="Mercado", id=random_cnpj()),
                 "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
                 "items": [
-                    Item(raw_description="SORVETE", product=Product(name=name), category=category),
-                    Item(raw_description="XPTO", category="BAZAR"),  # no product: LLM's category stays
+                    Item(
+                        raw_description="SORVETE",
+                        product=Product(name=name),
+                        category=category,
+                    ),
+                    Item(
+                        raw_description="XPTO", category="BAZAR"
+                    ),  # no product: LLM's category stays
                 ],
             }
         )
@@ -278,10 +301,18 @@ def test_a_users_category_fix_follows_the_product_only_for_them(monkeypatch):
 
     # Ana fixes the category (what PATCH /items does).
     with psycopg.connect(DATABASE_URL) as conn:
-        conn.execute("UPDATE purchase_items SET category = 'DOCES' WHERE id = %s", (item_id,))
+        conn.execute(
+            "UPDATE purchase_items SET category = 'DOCES' WHERE id = %s", (item_id,)
+        )
 
-    assert [c for _, c in save(ana, 11, "LATICÍNIOS")] == ["DOCES", "BAZAR"]  # her fix wins
-    assert [c for _, c in save(bia, 11, "LATICÍNIOS")] == ["LATICÍNIOS", "BAZAR"]  # Bia gets the LLM's
+    assert [c for _, c in save(ana, 11, "LATICÍNIOS")] == [
+        "DOCES",
+        "BAZAR",
+    ]  # her fix wins
+    assert [c for _, c in save(bia, 11, "LATICÍNIOS")] == [
+        "LATICÍNIOS",
+        "BAZAR",
+    ]  # Bia gets the LLM's
 
 
 def test_brand_key_ignores_case_accents_and_spaces():
@@ -295,7 +326,11 @@ def test_upsert_brand_dedupes_spellings_and_keeps_the_first():
         a = upsert_brand(conn, first)
         b = upsert_brand(conn, first.upper().replace("Ã", "A"))
     assert a == b
-    assert row("SELECT name, logo, searched_at FROM brands WHERE id = %s", a) == (first, None, None)
+    assert row("SELECT name, logo, searched_at FROM brands WHERE id = %s", a) == (
+        first,
+        None,
+        None,
+    )
 
 
 def test_upsert_brand_does_not_lock_an_existing_brand():
@@ -303,7 +338,10 @@ def test_upsert_brand_does_not_lock_an_existing_brand():
     name = f"Nestlé {uuid4()}"
     with psycopg.connect(DATABASE_URL) as conn:
         brand_id = upsert_brand(conn, name)
-    with psycopg.connect(DATABASE_URL) as first, psycopg.connect(DATABASE_URL) as second:
+    with (
+        psycopg.connect(DATABASE_URL) as first,
+        psycopg.connect(DATABASE_URL) as second,
+    ):
         upsert_brand(first, name)  # transaction still open
         second.execute("SET lock_timeout = '1s'")
         assert upsert_brand(second, name) == brand_id
@@ -315,7 +353,8 @@ def test_brand_spaces_are_cleaned_and_blank_means_no_brand():
         spaced = upsert_product(conn, name, f"  {brand}  ", None, None)
         blank = upsert_product(conn, f"{name} 2", "   ", None, None)
     assert row(
-        "SELECT b.name FROM products p JOIN brands b ON b.id = p.brand_id WHERE p.id = %s", spaced
+        "SELECT b.name FROM products p JOIN brands b ON b.id = p.brand_id WHERE p.id = %s",
+        spaced,
     ) == (brand,)
     assert row("SELECT brand_id FROM products WHERE id = %s", blank) == (None,)
 
@@ -341,7 +380,10 @@ def test_cached_products_reads_gtins():
     key = f"9{uuid4().int % 10**13:013}"  # unique per run: gtins outlives the tests
     with psycopg.connect(DATABASE_URL) as conn:
         pid = upsert_product(conn, f"Detergente {uuid4()}", None, None, None)
-        conn.execute("INSERT INTO gtins (gtin, product_id, category) VALUES (%s, %s, 'LIMPEZA')", (key, pid))
+        conn.execute(
+            "INSERT INTO gtins (gtin, product_id, category) VALUES (%s, %s, 'LIMPEZA')",
+            (key, pid),
+        )
     assert cached_products([key, "00000000000000"]) == {key: (pid, "LIMPEZA")}
 
 
@@ -353,47 +395,79 @@ def random_gtin() -> str:
 
 def save_items(user_id, items, cnpj=None, hour=10):
     s = state(user_id)
-    s["data"] = DATA.model_copy(update={
-        "store": Store(name="Mercado", id=cnpj or random_cnpj()),
-        "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
-        "items": items,
-    })
+    s["data"] = DATA.model_copy(
+        update={
+            "store": Store(name="Mercado", id=cnpj or random_cnpj()),
+            "purchase": Purchase(purchased_at=datetime(2025, 3, 15, hour)),
+            "items": items,
+        }
+    )
     save_node.node_save(s)
     with psycopg.connect(DATABASE_URL) as conn:
-        return [r[0] for r in conn.execute(
-            "SELECT product_id FROM purchase_items WHERE purchase_id = %s ORDER BY position", (s["uuid"],))]
+        return [
+            r[0]
+            for r in conn.execute(
+                "SELECT product_id FROM purchase_items WHERE purchase_id = %s ORDER BY position",
+                (s["uuid"],),
+            )
+        ]
 
 
 def test_known_barcode_links_the_cached_product(monkeypatch):
     monkeypatch.setattr(save_node, "s3", FakeS3())
     with psycopg.connect(DATABASE_URL) as conn:
         pid = upsert_product(conn, f"Papel {uuid4()}", None, None, None)
-    assert save_items(new_user(), [Item(raw_description="P HIF", code=random_gtin(), product_id=pid)]) == [pid]
+    assert save_items(
+        new_user(), [Item(raw_description="P HIF", code=random_gtin(), product_id=pid)]
+    ) == [pid]
 
 
 def test_search_backed_interpretation_enters_the_cache(monkeypatch):
     monkeypatch.setattr(save_node, "s3", FakeS3())
     code = random_gtin()
-    item = Item(raw_description="P HIF", code=code, product=Product(name=f"Papel {uuid4()}"),
-                category="HIGIENE PESSOAL", used_search=True)
+    item = Item(
+        raw_description="P HIF",
+        code=code,
+        product=Product(name=f"Papel {uuid4()}"),
+        category="HIGIENE PESSOAL",
+        used_search=True,
+    )
     [pid] = save_items(new_user(), [item])
-    assert row("SELECT product_id, category::text FROM gtins WHERE gtin = %s", gtin_key(code)) == (pid, "HIGIENE PESSOAL")
+    assert row(
+        "SELECT product_id, category::text FROM gtins WHERE gtin = %s", gtin_key(code)
+    ) == (pid, "HIGIENE PESSOAL")
 
 
 def test_guess_without_search_stays_out_of_the_cache(monkeypatch):
     monkeypatch.setattr(save_node, "s3", FakeS3())
     code = random_gtin()
-    save_items(new_user(), [Item(raw_description="CHICK BITS REZ", code=code, product=Product(name=f"Frango {uuid4()}"))])
+    save_items(
+        new_user(),
+        [
+            Item(
+                raw_description="CHICK BITS REZ",
+                code=code,
+                product=Product(name=f"Frango {uuid4()}"),
+            )
+        ],
+    )
     assert row("SELECT count(*) FROM gtins WHERE gtin = %s", gtin_key(code)) == (0,)
 
 
 def test_a_users_own_product_wins_over_the_cache(monkeypatch):
     monkeypatch.setattr(save_node, "s3", FakeS3())
     user_id, cnpj, code = new_user(), random_cnpj(), random_gtin()
-    [mine] = save_items(user_id, [Item(raw_description="X", code=code, product=Product(name=f"Meu {uuid4()}"))], cnpj, 10)
+    [mine] = save_items(
+        user_id,
+        [Item(raw_description="X", code=code, product=Product(name=f"Meu {uuid4()}"))],
+        cnpj,
+        10,
+    )
     with psycopg.connect(DATABASE_URL) as conn:
         cached = upsert_product(conn, f"Cache {uuid4()}", None, None, None)
-    assert save_items(user_id, [Item(raw_description="X", code=code, product_id=cached)], cnpj, 11) == [mine]
+    assert save_items(
+        user_id, [Item(raw_description="X", code=code, product_id=cached)], cnpj, 11
+    ) == [mine]
 
 
 def test_cache_conflict_keeps_the_first_entry(monkeypatch):
@@ -401,9 +475,13 @@ def test_cache_conflict_keeps_the_first_entry(monkeypatch):
     code = random_gtin()
 
     def interpreted(name):
-        return Item(raw_description="X", code=code, product=Product(name=name), used_search=True)
+        return Item(
+            raw_description="X", code=code, product=Product(name=name), used_search=True
+        )
 
     [first] = save_items(new_user(), [interpreted(f"Primeiro {uuid4()}")])
     [second] = save_items(new_user(), [interpreted(f"Segundo {uuid4()}")])  # saved fine
     assert second != first
-    assert row("SELECT product_id FROM gtins WHERE gtin = %s", gtin_key(code)) == (first,)
+    assert row("SELECT product_id FROM gtins WHERE gtin = %s", gtin_key(code)) == (
+        first,
+    )

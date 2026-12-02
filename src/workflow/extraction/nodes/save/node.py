@@ -5,10 +5,11 @@ from uuid import UUID
 
 import boto3
 import psycopg
+
+from api.config.config import AWS_REGION, DATABASE_URL, S3_BUCKET_NAME
 from workflow.extraction.nodes.extract.models import Item
 from workflow.extraction.nodes.lookup.node import gtin_key
 from workflow.extraction.state import GraphState
-from api.config.config import AWS_REGION, DATABASE_URL, S3_BUCKET_NAME
 
 s3 = boto3.client("s3", region_name=AWS_REGION)
 
@@ -184,9 +185,13 @@ def node_save(state: GraphState) -> dict:
             ),
         )
         # One by one (not executemany): each line can find the product of the lines saved before it.
-        for i in cast(list[Item], data.items):  # the lookup node turned every line into an Item
+        for i in cast(
+            list[Item], data.items
+        ):  # the lookup node turned every line into an Item
             product_id = find_or_create_product(conn, state["user_id"], store_id, i)
-            category = remembered_category(conn, state["user_id"], product_id) or i.category
+            category = (
+                remembered_category(conn, state["user_id"], product_id) or i.category
+            )
             conn.execute(
                 """INSERT INTO purchase_items (purchase_id, raw_description, code, quantity,
                                                unit, unit_price, discount, total_amount, category,

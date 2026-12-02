@@ -13,4 +13,6 @@ class Grouping(BaseModel):
 class GroupingResponse(BaseModel):
     """The list item of every new product name"""
 
-    groups: list[Grouping] = Field(default_factory=list, description="One entry per new name")
+    groups: list[Grouping] = Field(
+        default_factory=list, description="One entry per new name"
+    )

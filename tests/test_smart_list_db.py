@@ -5,10 +5,20 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from test_save_node import FakeS3, new_user, random_cnpj  # also skips when Postgres is down
+from test_save_node import (  # also skips when Postgres is down
+    FakeS3,
+    new_user,
+    random_cnpj,
+)
 
 from api.config.config import DATABASE_URL
-from workflow.extraction.nodes.extract.models import ExtractionOutput, Item, Product, Purchase, Store
+from workflow.extraction.nodes.extract.models import (
+    ExtractionOutput,
+    Item,
+    Product,
+    Purchase,
+    Store,
+)
 from workflow.extraction.nodes.save import node as save_node
 from workflow.extraction.state import MediaType, SaveStatus
 from workflow.smart_list.__main__ import user_ids
@@ -27,13 +37,32 @@ def no_llm(monkeypatch):
 
 
 def save(user_id, when, total=30.0, name="Leite integral"):
-    milk = Item(raw_description="LEITE ITAMBE 1L", quantity=6, unit="UN", unit_price=5,
-                total_amount=total, category="LATICÍNIOS",
-                product=Product(name=name, brand="Itambé", package_size=1000, package_unit="ml"))
-    data = ExtractionOutput(store=Store(name="Mercado", id=CNPJ, address="Rua A"),
-                            purchase=Purchase(total_amount=total, purchased_at=when), items=[milk])
-    save_node.node_save({"uuid": uuid4(), "user_id": user_id, "image": b"i",
-                         "media_type": MediaType.JPG, "data": data, "save_status": SaveStatus.OK})
+    milk = Item(
+        raw_description="LEITE ITAMBE 1L",
+        quantity=6,
+        unit="UN",
+        unit_price=5,
+        total_amount=total,
+        category="LATICÍNIOS",
+        product=Product(
+            name=name, brand="Itambé", package_size=1000, package_unit="ml"
+        ),
+    )
+    data = ExtractionOutput(
+        store=Store(name="Mercado", id=CNPJ, address="Rua A"),
+        purchase=Purchase(total_amount=total, purchased_at=when),
+        items=[milk],
+    )
+    save_node.node_save(
+        {
+            "uuid": uuid4(),
+            "user_id": user_id,
+            "image": b"i",
+            "media_type": MediaType.JPG,
+            "data": data,
+            "save_status": SaveStatus.OK,
+        }
+    )
 
 
 def rows(sql, *args):
@@ -49,34 +78,48 @@ def test_run_writes_the_list_and_flags_checks_without_receipt(monkeypatch):
     save(user_id, None)  # unreadable date: counts on its upload day (Review Focus 1)
     # The third purchase is "today" by upload time; move it to Nov 15 so the test is deterministic.
     with psycopg.connect(DATABASE_URL) as conn:
-        conn.execute("""UPDATE purchases SET created_at = '2026-11-15 13:00+00'
-                        WHERE user_id = %s AND purchased_at IS NULL""", (user_id,))
+        conn.execute(
+            """UPDATE purchases SET created_at = '2026-11-15 13:00+00'
+                        WHERE user_id = %s AND purchased_at IS NULL""",
+            (user_id,),
+        )
         # After every purchase's upload time (created_at = now): no receipt came after it.
-        conn.execute("""INSERT INTO smart_list_checks (user_id, key, checked_at, amount, measure)
-                        VALUES (%s, 'cafe', now() + interval '1 hour', 500, 'g')""", (user_id,))
+        conn.execute(
+            """INSERT INTO smart_list_checks (user_id, key, checked_at, amount, measure)
+                        VALUES (%s, 'cafe', now() + interval '1 hour', 500, 'g')""",
+            (user_id,),
+        )
 
     Graph().compiler.invoke({"user_id": user_id, "today": TODAY})
 
     [(item_id, key, name, typical, last, prices)] = rows(
         """SELECT id, key, name, typical_quantity::float8, last_bought_at, prices
            FROM smart_list_items WHERE user_id = %s""",
-        user_id)
+        user_id,
+    )
     assert (key, name, typical, last) == ("leite integral", "Leite integral", 6, TODAY)
     assert list(prices.values()) == [30.0]
     # No receipt was sent after the check: the run flags it.
-    assert rows("SELECT warned FROM smart_list_checks WHERE user_id = %s", user_id) == [(True,)]
+    assert rows("SELECT warned FROM smart_list_checks WHERE user_id = %s", user_id) == [
+        (True,)
+    ]
 
     # Running again rewrites, never duplicates, and keeps the id: a check queued offline
     # on the phone still finds its item after the daily run.
     Graph().compiler.invoke({"user_id": user_id, "today": TODAY})
-    assert rows("SELECT id FROM smart_list_items WHERE user_id = %s", user_id) == [(item_id,)]
+    assert rows("SELECT id FROM smart_list_items WHERE user_id = %s", user_id) == [
+        (item_id,)
+    ]
 
 
 def test_run_drops_items_that_are_no_longer_due():
     user_id = new_user()
-    rows("""INSERT INTO smart_list_items (user_id, key, name, typical_quantity, typical_unit,
+    rows(
+        """INSERT INTO smart_list_items (user_id, key, name, typical_quantity, typical_unit,
                 interval_days, last_bought_at, urgency)
-            VALUES (%s, 'cafe', 'Café', 1, 'UN', 7, '2026-11-01', 1) RETURNING id""", user_id)
+            VALUES (%s, 'cafe', 'Café', 1, 'UN', 7, '2026-11-01', 1) RETURNING id""",
+        user_id,
+    )
 
     Graph().compiler.invoke({"user_id": user_id, "today": TODAY})
 
@@ -85,29 +128,41 @@ def test_run_drops_items_that_are_no_longer_due():
 
 def test_history_ignores_checks_older_than_a_year():
     user_id = new_user()
-    rows("""INSERT INTO smart_list_checks (user_id, key, checked_at) VALUES
+    rows(
+        """INSERT INTO smart_list_checks (user_id, key, checked_at) VALUES
             (%s, 'cafe', '2025-10-01 12:00+00'), (%s, 'cafe', '2026-11-01 12:00+00') RETURNING id""",
-         user_id, user_id)
+        user_id,
+        user_id,
+    )
     checks = node_load_history({"user_id": user_id, "today": TODAY})["checks"]
     assert [c.at.date() for c in checks] == [date(2026, 11, 1)]
 
 
 def test_daily_run_includes_a_user_who_deleted_every_receipt():
     user_id = new_user()
-    rows("""INSERT INTO smart_list_items (user_id, key, name, typical_quantity, typical_unit,
+    rows(
+        """INSERT INTO smart_list_items (user_id, key, name, typical_quantity, typical_unit,
                 interval_days, last_bought_at, urgency)
-            VALUES (%s, 'cafe', 'Café', 1, 'UN', 7, '2026-11-01', 1) RETURNING id""", user_id)
+            VALUES (%s, 'cafe', 'Café', 1, 'UN', 7, '2026-11-01', 1) RETURNING id""",
+        user_id,
+    )
     assert user_id in [str(u) for u in user_ids()]
 
 
 def test_history_counts_receipt_lines_per_day():
     user_id = new_user()
     for when, n in (("2026-11-01 10:00", 5), ("2026-11-03 10:00", 1)):
-        [(purchase_id,)] = rows("""INSERT INTO purchases (user_id, purchased_at, s3_object_key, status)
-                                   VALUES (%s, %s, 'k', 'ok') RETURNING id""", user_id, when)
+        [(purchase_id,)] = rows(
+            """INSERT INTO purchases (user_id, purchased_at, s3_object_key, status)
+                                   VALUES (%s, %s, 'k', 'ok') RETURNING id""",
+            user_id,
+            when,
+        )
         for _ in range(n):
-            rows("INSERT INTO purchase_items (purchase_id, raw_description) VALUES (%s, 'X') RETURNING id",
-                 purchase_id)
+            rows(
+                "INSERT INTO purchase_items (purchase_id, raw_description) VALUES (%s, 'X') RETURNING id",
+                purchase_id,
+            )
     days = node_load_history({"user_id": user_id, "today": TODAY})["purchase_days"]
     assert sorted(days) == [(date(2026, 11, 1), 5), (date(2026, 11, 3), 1)]
 
@@ -115,19 +170,28 @@ def test_history_counts_receipt_lines_per_day():
 def test_names_of_the_same_item_are_one_list_entry(monkeypatch):
     monkeypatch.setattr(save_node, "s3", FakeS3())
     user_id = new_user()
-    rows("""INSERT INTO smart_list_names VALUES (%s, 'leite uht integral', 'leite integral', 'Leite integral')
-            RETURNING user_id""", user_id)
+    rows(
+        """INSERT INTO smart_list_names VALUES (%s, 'leite uht integral', 'leite integral', 'Leite integral')
+            RETURNING user_id""",
+        user_id,
+    )
     save(user_id, datetime(2026, 11, 1, 10))
     save(user_id, datetime(2026, 11, 8, 10), name="Leite UHT integral")
     save(user_id, datetime(2026, 11, 15, 10))
     Graph().compiler.invoke({"user_id": user_id, "today": TODAY})
-    assert rows("SELECT key, name FROM smart_list_items WHERE user_id = %s", user_id) == [
-        ("leite integral", "Leite integral")]
+    assert rows(
+        "SELECT key, name FROM smart_list_items WHERE user_id = %s", user_id
+    ) == [("leite integral", "Leite integral")]
 
 
 def test_history_ignores_receipts_dated_in_the_future():
     # A misread date must not push the next shopping trip (and the whole horizon) into next year.
     user_id = new_user()
-    rows("""INSERT INTO purchases (user_id, purchased_at, s3_object_key, status)
-            VALUES (%s, '2027-09-01 10:00', 'k', 'ok') RETURNING id""", user_id)
-    assert node_load_history({"user_id": user_id, "today": TODAY})["purchase_days"] == []
+    rows(
+        """INSERT INTO purchases (user_id, purchased_at, s3_object_key, status)
+            VALUES (%s, '2027-09-01 10:00', 'k', 'ok') RETURNING id""",
+        user_id,
+    )
+    assert (
+        node_load_history({"user_id": user_id, "today": TODAY})["purchase_days"] == []
+    )
