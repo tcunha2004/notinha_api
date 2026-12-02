@@ -17,6 +17,9 @@ from workflow.extraction.state import GraphState, SaveStatus
 MAX_EXTRACTION_TRIES = 2
 MAX_LLM_IMAGE_BYTES = 3_750_000  # Bedrock's limit per image is 3.75 MB (and 8000 px)
 MAX_LLM_IMAGE_SIDE = 1568  # Claude downscales anything bigger than this anyway
+# Decoding costs ~3 bytes per pixel whatever the file size: a tiny PNG can claim 170 MP (~0.5 GB).
+# A JPEG is decoded already reduced (see draft below), so this only bounds the other formats.
+MAX_DECODE_PIXELS = 50_000_000
 
 
 class UnreadableInvoice(Exception):
@@ -32,7 +35,12 @@ def _fit_for_llm(image: bytes) -> tuple[bytes, str]:
     Always send a JPEG of at most 1568 px on the long edge (Claude downscales to that
     anyway). The original (full size) is still what gets saved to S3."""
     try:
-        img = ImageOps.exif_transpose(Image.open(io.BytesIO(image)))
+        img = Image.open(io.BytesIO(image))  # reads the header only
+        # JPEG: decode straight at 1/2..1/8 scale, never a 50-200 MP photo at full size.
+        img.draft(None, (MAX_LLM_IMAGE_SIDE, MAX_LLM_IMAGE_SIDE))
+        if img.width * img.height > MAX_DECODE_PIXELS:
+            raise UnreadableInvoice("The image is too large to read")
+        img = ImageOps.exif_transpose(img)
     except (OSError, Image.DecompressionBombError) as e:  # corrupt, truncated, huge
         raise UnreadableInvoice("The image file could not be read") from e
     if img.mode.startswith("I"):  # 16-bit gray: convert("RGB") would clip to white

@@ -40,6 +40,32 @@ def test_huge_dimensions_shrink_to_max_side_keeping_aspect():
     assert img.size == (MAX_LLM_IMAGE_SIDE, MAX_LLM_IMAGE_SIDE // 2)
 
 
+def test_a_small_file_claiming_a_huge_size_is_refused_before_decoding(monkeypatch):
+    # 10000 x 10000 one-bit PNG: a few KB on disk, ~300 MB once decoded to RGB.
+    data = encode(Image.new("1", (10_000, 10_000)), "PNG")
+    assert len(data) < 100_000
+    decoded = []
+    monkeypatch.setattr(Image.Image, "load", lambda self: decoded.append(1))
+    with pytest.raises(UnreadableInvoice):
+        _fit_for_llm(data)
+    assert decoded == []
+
+
+def test_a_huge_jpeg_is_decoded_at_a_reduced_scale(monkeypatch):
+    # A 200 MP phone photo must not be decoded at full size (~600 MB) just to be shrunk.
+    data = encode(Image.new("RGB", (8000, 8000), "white"), "JPEG")
+    sizes = []
+    transpose = extract_node.ImageOps.exif_transpose
+    monkeypatch.setattr(
+        extract_node.ImageOps,
+        "exif_transpose",
+        lambda img: (sizes.append(img.size), transpose(img))[1],
+    )
+    img, _, _ = fit(data)
+    assert img.size == (MAX_LLM_IMAGE_SIDE, MAX_LLM_IMAGE_SIDE)
+    assert sizes == [(2000, 2000)]  # 1/4 scale
+
+
 def test_photo_between_3_75_and_5_mb_is_shrunk():
     # The old code only touched images over 5 MB.
     noise = Image.frombytes("RGB", (2000, 2000), os.urandom(2000 * 2000 * 3))
