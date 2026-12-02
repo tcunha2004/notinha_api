@@ -84,7 +84,11 @@ async def _run_graph(r: redis.Redis, job_id: str, state: dict) -> bool:
                     # ponytail: if the pipeline then fails before the refresh runs, the flag lingers
                     # until its TTL (10 min): the card says "being generated" a while longer.
                     await asyncio.to_thread(mark_refreshing, r, state["user_id"])
-                    await asyncio.to_thread(jobs.done, r, job_id, str(state["uuid"]))
+                    # A node that changes nothing arrives as None; the real save always returns the id.
+                    purchase_id = (chunk["save"] or {}).get(
+                        "purchase_id", state["uuid"]
+                    )
+                    await asyncio.to_thread(jobs.done, r, job_id, str(purchase_id))
             # A node is starting (the other kind of "tasks" event reports one's end).
             elif "result" not in chunk:
                 if not saved and await asyncio.to_thread(jobs.is_cancelled, r, job_id):

@@ -221,7 +221,7 @@ def node_save(state: GraphState) -> dict:
         ContentType=state["media_type"],
     )
     try:
-        old_key = _save_rows(state, key, cancelled)
+        old_key, purchase_id = _save_rows(state, key, cancelled)
     except BaseException:
         # Nothing was committed: the new photo must not stay behind (best effort, a leftover is an
         # orphan object, never a broken purchase).
@@ -240,14 +240,15 @@ def node_save(state: GraphState) -> dict:
             log.warning(
                 "Could not remove the replaced photo %s", old_key, exc_info=True
             )
-    return {}
+    return {"purchase_id": purchase_id}
 
 
 def _save_rows(
     state: GraphState, key: str, cancelled: Callable[[], bool]
-) -> str | None:
+) -> tuple[str | None, UUID]:
     """Store, purchase and lines in ONE transaction (commits at the end of the block, rolls back on
-    any exception). Returns the photo key of the purchase this read replaced (None if none)."""
+    any exception). Returns the photo key of the purchase this read replaced (None if none) and the id
+    the purchase was saved under: the replaced one's, else the upload's."""
     data = state["data"]  # type: ignore[typeddict-item]
     store, purchase = data.store, data.purchase
     purchase_id = state["uuid"]
@@ -279,12 +280,16 @@ def _save_rows(
         # "Falta a nota" warnings, so a re-read must not make an old purchase look new.
         # A re-read replaces the old purchase in this same transaction: delete first, so the unique index
         # below doesn't see it, and so that anything that fails from here on (a duplicate of ANOTHER
-        # purchase, a cancel) rolls the delete back and the old purchase stays.
+        # purchase, a cancel) rolls the delete back and the old purchase stays. The new purchase takes
+        # the old one's id (DELETE and INSERT with the same PK in one transaction; only purchase_items
+        # references purchases, with cascade), so links to it keep working.
         hit_products: list[UUID] = []
         if replaced := state.get("replace_purchase_id"):
             old_key, created_at, hit_products = remove_replaced(
                 conn, state["user_id"], replaced
             )
+            if created_at is not None:  # it existed (created_at is NOT NULL)
+                purchase_id = replaced
 
         # The unique index purchases_receipt_idx (user, store, date/time) is what refuses a repeated
         # receipt, even when two uploads race (the store upsert above already makes the second one
@@ -364,4 +369,4 @@ def _save_rows(
         # the job then turns `done` (see the router) and the frontend opens the purchase.
         if cancelled():
             raise UploadCancelled
-    return old_key
+    return old_key, purchase_id

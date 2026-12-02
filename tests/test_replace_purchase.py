@@ -60,23 +60,26 @@ def s3(monkeypatch):
     return fake
 
 
-def test_rereading_the_same_receipt_replaces_the_purchase(s3):
+def test_rereading_the_same_receipt_replaces_the_purchase_keeping_its_id(s3):
     user_id = new_user()
     old = saved(user_id)
     new = reread(user_id, old)
-    save_node.node_save(new)
+    assert save_node.node_save(new) == {"purchase_id": old["uuid"]}
 
-    assert count("SELECT count(*) FROM purchases WHERE id = %s", old["uuid"]) == 0
-    assert count("SELECT count(*) FROM purchases WHERE id = %s", new["uuid"]) == 1
+    assert count("SELECT count(*) FROM purchases WHERE id = %s", old["uuid"]) == 1
+    assert count("SELECT count(*) FROM purchases WHERE id = %s", new["uuid"]) == 0
     assert count("SELECT count(*) FROM purchases WHERE user_id = %s", user_id) == 1
-    # The old lines went with it (cascade); only the new read's lines remain.
+    # The old lines went with the delete (cascade); only the new read's lines remain, under the same id.
     assert count("SELECT count(*) FROM purchase_items") == 2
     assert (
-        count("SELECT count(*) FROM purchase_items WHERE purchase_id = %s", new["uuid"])
+        count("SELECT count(*) FROM purchase_items WHERE purchase_id = %s", old["uuid"])
         == 2
     )
-    # The old photo is removed after the commit; the new one stays.
+    # The photo is named after the upload, not the purchase: the old one is removed after the commit.
     assert s3.keys == [f"{user_id}/{new['uuid']}.jpg"]
+    assert row("SELECT s3_object_key FROM purchases WHERE id = %s", old["uuid"]) == (
+        f"{user_id}/{new['uuid']}.jpg",
+    )
 
 
 def test_a_replace_keeps_the_smart_list_hits_of_the_old_lines(s3):
@@ -105,7 +108,7 @@ def test_a_replace_keeps_the_smart_list_hits_of_the_old_lines(s3):
         hits = dict(
             conn.execute(
                 "SELECT raw_description, smart_list_hit FROM purchase_items WHERE purchase_id = %s",
-                (new["uuid"],),
+                (old["uuid"],),
             ).fetchall()
         )
     assert hits == {"LEITE": True, "ARROZ": False}
@@ -178,7 +181,12 @@ def test_the_old_photo_is_removed_only_after_the_commit(s3):
     delete = s3.delete_object
 
     def spy(**kw):
-        seen.append(count("SELECT count(*) FROM purchases WHERE id = %s", old["uuid"]))
+        seen.append(
+            count(
+                "SELECT count(*) FROM purchases WHERE s3_object_key = %s",
+                f"{user_id}/{old['uuid']}.jpg",
+            )
+        )
         delete(**kw)
 
     s3.delete_object = spy  # type: ignore[method-assign]
@@ -199,8 +207,8 @@ def test_failing_to_remove_the_old_photo_does_not_fail_the_replace(s3, caplog):
     new = reread(user_id, old)
     with caplog.at_level(logging.WARNING):
         save_node.node_save(new)
-    assert count("SELECT count(*) FROM purchases WHERE id = %s", new["uuid"]) == 1
-    assert count("SELECT count(*) FROM purchases WHERE id = %s", old["uuid"]) == 0
+    assert count("SELECT count(*) FROM purchases WHERE id = %s", old["uuid"]) == 1
+    assert count("SELECT count(*) FROM purchases WHERE id = %s", new["uuid"]) == 0
     assert "photo" in caplog.text
 
 
@@ -260,5 +268,26 @@ def test_the_new_purchase_keeps_the_creation_time_of_the_replaced_one(s3):
     )
     new = reread(user_id, old)
     save_node.node_save(new)
-    (created,) = row("SELECT created_at FROM purchases WHERE id = %s", new["uuid"])  # type: ignore[misc]
+    (created,) = row("SELECT created_at FROM purchases WHERE id = %s", old["uuid"])  # type: ignore[misc]
     assert created.isoformat() == "2026-11-01T12:00:00+00:00"
+
+
+def test_a_plain_save_reports_its_own_id(s3):
+    s = state(new_user())
+    assert save_node.node_save(s) == {"purchase_id": s["uuid"]}
+
+
+def test_replacing_a_purchase_that_is_already_gone_reports_the_new_id(s3):
+    gone = reread(new_user(), {"uuid": uuid4()})
+    assert save_node.node_save(gone) == {"purchase_id": gone["uuid"]}
+
+
+def test_resending_twice_keeps_the_id_and_only_the_latest_photo(s3):
+    user_id = new_user()
+    old = saved(user_id)
+    first = reread(user_id, old)
+    save_node.node_save(first)
+    second = reread(user_id, old)
+    assert save_node.node_save(second) == {"purchase_id": old["uuid"]}
+    assert count("SELECT count(*) FROM purchases WHERE user_id = %s", user_id) == 1
+    assert s3.keys == [f"{user_id}/{second['uuid']}.jpg"]
