@@ -1,5 +1,7 @@
 """Postgres-backed tests: the save node and the login's user upsert (real SQL)."""
 
+import threading
+import time
 from datetime import datetime
 from uuid import uuid4
 
@@ -162,6 +164,54 @@ def test_same_store_date_and_time_is_refused_before_any_insert(monkeypatch):
 
     # Another user with the same receipt is not a duplicate.
     save_node.node_save(state(new_user()))
+
+
+def test_concurrent_saves_of_the_same_receipt_make_one_purchase(monkeypatch):
+    """The duplicate check can't be a SELECT: both saves would pass it before either commits."""
+
+    class SlowS3(FakeS3):
+        def put_object(self, **kw):
+            time.sleep(
+                0.5
+            )  # keeps the first transaction open while the second one runs
+            super().put_object(**kw)
+
+    s3 = SlowS3()
+    monkeypatch.setattr(save_node, "s3", s3)
+    user_id = new_user()
+    states = [state(user_id), state(user_id)]
+    results = []
+
+    def save(s):
+        try:
+            save_node.node_save(s)
+            results.append(None)
+        except save_node.DuplicatePurchase as e:
+            results.append(e)
+
+    threads = [threading.Thread(target=save, args=(s,)) for s in states]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    saved = [
+        s for s in states if row("SELECT 1 FROM purchases WHERE id = %s", s["uuid"])
+    ]
+    assert len(saved) == 1
+    (duplicate,) = [r for r in results if r]
+    assert duplicate.purchase_id == saved[0]["uuid"]
+    assert s3.keys == [f"{user_id}/{saved[0]['uuid']}.jpg"]  # no orphan image
+
+
+def test_purchases_without_store_or_date_are_never_duplicates(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    user_id = new_user()
+    for _ in range(2):  # a partial extraction (needs_review): can't tell if it repeats
+        s = state(user_id, SaveStatus.REVIEW)
+        s["data"] = DATA.model_copy(update={"store": None})
+        save_node.node_save(s)
+    assert row("SELECT count(*) FROM purchases WHERE user_id = %s", user_id) == (2,)
 
 
 def test_links_items_to_products(monkeypatch):

@@ -109,3 +109,34 @@ def test_failed_migration_rolls_back_and_is_not_recorded(scratch_db, tmp_path):
 
     (tmp_path / "0002_bad.sql").write_text("CREATE TABLE b (x int);")
     assert migrate(url, tmp_path) == ["0002_bad"]
+
+
+def test_unique_receipt_index_refuses_to_run_over_existing_duplicates(
+    scratch_db, tmp_path
+):
+    """It must not delete anyone's purchases: it stops with a message and the DB stays as it was."""
+    url = scratch_db()
+    before = "0004_smart_list_v2"
+    for f in MIGRATIONS.glob("*.sql"):
+        if f.stem <= before:
+            (tmp_path / f.name).write_text(f.read_text(encoding="utf-8"))
+    migrate(url, tmp_path)
+    with psycopg.connect(url) as conn:
+        user = conn.execute(
+            "INSERT INTO users (google_sub, email, name, picture) VALUES ('g', 'e', 'n', 'p') RETURNING id"
+        ).fetchone()[0]  # type: ignore
+        store = conn.execute(
+            "INSERT INTO stores (cnpj, name) VALUES ('1', 's') RETURNING id"
+        ).fetchone()[0]  # type: ignore
+        for _ in range(2):
+            conn.execute(
+                "INSERT INTO purchases (user_id, store_id, purchased_at, s3_object_key, status)"
+                " VALUES (%s, %s, '2025-03-15 14:32', 'k', 'ok')",
+                (user, store),
+            )
+
+    with pytest.raises(psycopg.errors.RaiseException, match="duplicate purchases"):
+        migrate(url)
+
+    assert versions(url)[-1] == before
+    assert run(url, "SELECT count(*) FROM purchases") == [(2,)]
