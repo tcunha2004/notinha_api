@@ -266,7 +266,7 @@ def node_save(state: GraphState) -> dict:
         )
         # The last word before the commit: a cancel that came during the upload wins, and rolls back.
         # ponytail: a cancel landing between this check and the commit (microseconds) still saves;
-        # the job then ends "done" and the frontend shows the purchase.
+        # the job then turns `done` (see the router) and the frontend opens the purchase.
         if cancelled():
             s3.delete_object(Bucket=S3_BUCKET_NAME, Key=key)
             raise UploadCancelled

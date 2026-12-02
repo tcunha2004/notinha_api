@@ -100,8 +100,9 @@ expires 1 h after its last change).
   `unavailable` (AI, search or storage throttled, timing out or down: worth trying again) or `unexpected`
   (logged with its traceback).
 - **Cancel:** the job stops before the next node starts, and `save` checks it right before committing, so a
-  cancelled upload saves nothing. A cancel that arrives after the commit finds the job `done`: the purchase
-  stands and the cancel answers `done`.
+  cancelled upload saves nothing. The job turns `done` the moment `save` returns, so a cancel after the commit
+  answers `done`: the purchase stands (only a cancel landing in the microseconds between the last check and the
+  commit can still save, and it too ends `done`).
 - Bedrock calls time out (5 s connect, 60 s read) and retry once.
 - After a saved purchase the job runs `refresh_smart_list` and `fill_brand_logos` (the list is flagged
   `refreshing` in `GET /smart_list` meanwhile).

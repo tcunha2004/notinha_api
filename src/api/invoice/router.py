@@ -17,7 +17,7 @@ from fastapi import (
 
 from api.auth.auth import current_user_id, get_redis
 from api.background.brand_logo import fill_brand_logos
-from api.background.smart_list import refresh_smart_list
+from api.background.smart_list import mark_refreshing, refresh_smart_list
 from api.invoice import jobs
 from workflow.extraction.graph import Graph
 from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
@@ -49,14 +49,13 @@ def failure_reason(error: Exception) -> tuple[str, str | None]:
         status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
         if status in _TRANSIENT_STATUS or status >= 500:
             return "unavailable", None
-    # Timeouts and connection failures (botocore) and Tavily errors (httpx).
+    # Timeouts and connection failures (botocore's two base classes cover proxy, SSL and
+    # connection errors too) and Tavily errors (httpx).
     elif isinstance(
         error,
         (
-            botocore.exceptions.ConnectTimeoutError,
-            botocore.exceptions.ReadTimeoutError,
-            botocore.exceptions.EndpointConnectionError,
-            botocore.exceptions.ConnectionClosedError,
+            botocore.exceptions.ConnectionError,
+            botocore.exceptions.HTTPClientError,
             httpx.HTTPError,
         ),
     ):
@@ -65,28 +64,35 @@ def failure_reason(error: Exception) -> tuple[str, str | None]:
 
 
 async def _run_graph(r: redis.Redis, job_id: str, state: dict) -> bool:
-    """Runs the pipeline, recording each node the job enters. Returns False when it stopped
-    because of a cancel: checked as every node is about to start, so the next one never runs.
-    Once `save` is done the purchase exists, so the rest always runs."""
+    """Runs the pipeline, recording each node the job enters. Returns whether the purchase was saved
+    (False: it stopped because of a cancel, checked as every node is about to start, so the next one
+    never runs). The job is `done` the moment `save` returns: from then on the purchase exists, a
+    cancel answers `done`, and a later error in the rest of the pipeline can't turn it into a failure."""
     saved = False
     async with aclosing(
         graph.compiler.astream(state, stream_mode=["tasks", "updates"])
     ) as events:
         async for mode, chunk in events:
             if mode == "updates":
-                saved = saved or "save" in chunk
+                if "save" in chunk and not saved:
+                    saved = True
+                    # Flag first, so no one reads "done" and still sees a list that isn't refreshing.
+                    # ponytail: if the pipeline then fails before the refresh runs, the flag lingers
+                    # until its TTL (10 min): the card says "being generated" a while longer.
+                    mark_refreshing(r, state["user_id"])
+                    jobs.done(r, job_id, str(state["uuid"]))
             # A node is starting (the other kind of "tasks" event reports one's end).
             elif "result" not in chunk:
                 if not saved and jobs.is_cancelled(r, job_id):
                     return False
                 jobs.set_step(r, job_id, chunk["name"])
-    return True
+    return saved
 
 
 async def run_job(r: redis.Redis, job_id: str, user_id: str, state: dict) -> None:
     """The whole pipeline, after the response. Never raises: the outcome goes to the job."""
     try:
-        completed = await _run_graph(r, job_id, state)
+        saved = await _run_graph(r, job_id, state)
     except UploadCancelled:
         return  # the save node refused to commit: the job is already marked cancelled
     except Exception as e:
@@ -95,12 +101,11 @@ async def run_job(r: redis.Redis, job_id: str, user_id: str, state: dict) -> Non
             log.exception("Upload job %s failed", job_id)
         else:
             log.warning("Upload job %s failed (%s): %r", job_id, reason, e)
-        jobs.fail(r, job_id, reason, purchase_id)
+        jobs.fail(r, job_id, reason, purchase_id)  # no effect once the job is done
         return
-    if not completed:
+    if not saved:
         return
-    jobs.done(r, job_id, str(state["uuid"]))
-    # Still after the job is done, so "Processando" waits for neither.
+    # After the job is done, so "Processando" waits for neither.
     # The list goes first: it never raises, and a failing logo search would skip whatever runs after it.
     await asyncio.to_thread(refresh_smart_list, user_id, r)
     await asyncio.to_thread(fill_brand_logos)

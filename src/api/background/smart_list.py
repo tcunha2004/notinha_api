@@ -23,11 +23,15 @@ def is_refreshing(r: redis.Redis, user_id: str) -> bool:
     return bool(r.exists(refreshing_key(user_id)))
 
 
+def mark_refreshing(r: redis.Redis, user_id: str) -> None:
+    r.set(refreshing_key(user_id), 1, ex=REFRESHING_TTL)
+
+
 def refresh_smart_list(user_id: str, r: redis.Redis) -> None:
     # ponytail: one flag per user, not a counter: with two refreshes overlapping, the first to finish
     # clears it early. Harmless (the card just stops saying "being generated" a bit sooner).
     try:
-        r.set(refreshing_key(user_id), 1, ex=REFRESHING_TTL)
+        mark_refreshing(r, user_id)
         Graph().compiler.invoke({"user_id": user_id, "today": brasilia_today()})
     except Exception:
         log.exception("Smart list refresh failed for %s", user_id)

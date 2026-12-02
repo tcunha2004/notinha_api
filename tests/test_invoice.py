@@ -9,8 +9,11 @@ import httpx
 import pytest
 from botocore.exceptions import (
     ClientError,
+    ConnectTimeoutError,
     EndpointConnectionError,
+    ProxyConnectionError,
     ReadTimeoutError,
+    SSLError,
 )
 from langgraph.types import Command
 
@@ -215,6 +218,9 @@ def test_saved_purchase_schedules_the_smart_list_then_brand_logos(
         (ReadTimeoutError(endpoint_url="https://bedrock"), "unavailable"),
         (EndpointConnectionError(endpoint_url="https://bedrock"), "unavailable"),
         (httpx.ReadTimeout("tavily"), "unavailable"),
+        (ConnectTimeoutError(endpoint_url="https://bedrock"), "unavailable"),
+        (ProxyConnectionError(proxy_url="http://p", error="x"), "unavailable"),
+        (SSLError(endpoint_url="https://bedrock", error="x"), "unavailable"),
         (
             ClientError(
                 {
@@ -299,15 +305,48 @@ def test_cancel_during_save_commits_nothing(
     assert scheduled == []
 
 
-def test_cancel_after_the_commit_leaves_the_purchase_saved(
+def test_cancel_after_the_commit_answers_done_and_the_purchase_stands(
     logged_in, redis_client, pipeline, scheduled
 ):
-    ran = pipeline(smart_list_check=cancel_from(redis_client, logged_in))
+    answers = []
+
+    def late_cancel(_state):
+        answers.append(jobs.cancel(redis_client, only_job(redis_client), "user-1"))
+
+    ran = pipeline(smart_list_check=late_cancel)
     post(logged_in)
     assert ran[-1] == "smart_list_check"  # a saved purchase is never abandoned half way
+    # The cancel itself already says "done": the frontend opens the purchase.
+    assert answers[0]["status"] == "done" and answers[0]["purchase_id"]
     body = status_of(logged_in, only_job(redis_client)).json()
     assert (body["status"], bool(body["purchase_id"])) == ("done", True)
     assert scheduled == ["user-1", 1]
+
+
+def test_an_error_after_the_commit_does_not_fail_a_saved_purchase(
+    logged_in, redis_client, pipeline
+):
+    def boom(_state):
+        raise RuntimeError("redis hiccup")
+
+    pipeline(smart_list_check=boom)
+    post(logged_in)
+    assert status_of(logged_in, only_job(redis_client)).json()["status"] == "done"
+
+
+def test_the_list_is_flagged_refreshing_before_the_job_reads_done(
+    logged_in, redis_client, pipeline
+):
+    seen = []
+    pipeline(
+        smart_list_check=lambda _s: seen.append(
+            jobs.get(redis_client, only_job(redis_client), "user-1")["status"]
+        )
+    )
+    post(logged_in)
+    # Saved (done) is only visible together with the flag: a GET /smart_list never misses it.
+    assert seen == ["done"]
+    assert redis_client.exists("smart_list_refreshing:user-1")
 
 
 def test_cancel_answers_the_resulting_state(logged_in, pipeline, redis_client):
