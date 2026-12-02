@@ -1,6 +1,7 @@
 import logging
 import mimetypes
 import unicodedata
+from collections.abc import Callable
 from datetime import datetime
 from typing import cast
 from uuid import UUID
@@ -199,14 +200,53 @@ def remove_replaced(
 
 
 def node_save(state: GraphState) -> dict:
+    key = s3_key(state["user_id"], state["uuid"], state["media_type"])
+    cancelled = state.get("is_cancelled") or (lambda: False)
+
+    # The photo goes up BEFORE the transaction: a transaction open across the upload would hold its
+    # row locks (shared gtins and brands, the user's store) and a pool connection for seconds.
+    if cancelled():
+        raise UploadCancelled
+    s3.put_object(
+        Bucket=S3_BUCKET_NAME,
+        Key=key,
+        Body=state["image"],
+        ContentType=state["media_type"],
+    )
+    try:
+        old_key = _save_rows(state, key, cancelled)
+    except BaseException:
+        # Nothing was committed: the new photo must not stay behind (best effort, a leftover is an
+        # orphan object, never a broken purchase).
+        try:
+            s3.delete_object(Bucket=S3_BUCKET_NAME, Key=key)
+        except Exception:
+            log.warning("Could not remove the unsaved photo %s", key, exc_info=True)
+        raise
+
+    # Committed: only now the old photo can go (before, a failure would leave a live purchase pointing
+    # to a deleted image). Best effort: the worst case is an orphan object, never a lost purchase.
+    if old_key:
+        try:
+            s3.delete_object(Bucket=S3_BUCKET_NAME, Key=old_key)
+        except Exception:
+            log.warning(
+                "Could not remove the replaced photo %s", old_key, exc_info=True
+            )
+    return {}
+
+
+def _save_rows(
+    state: GraphState, key: str, cancelled: Callable[[], bool]
+) -> str | None:
+    """Store, purchase and lines in ONE transaction (commits at the end of the block, rolls back on
+    any exception). Returns the photo key of the purchase this read replaced (None if none)."""
     data = state["data"]  # type: ignore[typeddict-item]
     store, purchase = data.store, data.purchase
     purchase_id = state["uuid"]
-    key = s3_key(state["user_id"], purchase_id, state["media_type"])
-    old_key = None  # photo of the purchase this read replaces
-    created_at = None  # and when it was created: the new purchase keeps it
-
-    # One transaction: commits at the end of the block, rolls back on any exception.
+    old_key = created_at = (
+        None  # the replaced purchase's: the new one keeps its created_at
+    )
     with connect() as conn:
         store_id = None
         # The store is the user's own row: a receipt only ever changes its owner's store.
@@ -232,7 +272,7 @@ def node_save(state: GraphState) -> dict:
         # "Falta a nota" warnings, so a re-read must not make an old purchase look new.
         # A re-read replaces the old purchase in this same transaction: delete first, so the unique index
         # below doesn't see it, and so that anything that fails from here on (a duplicate of ANOTHER
-        # purchase, S3, a cancel) rolls the delete back and the old purchase stays.
+        # purchase, a cancel) rolls the delete back and the old purchase stays.
         hit_products: list[UUID] = []
         if replaced := state.get("replace_purchase_id"):
             old_key, created_at, hit_products = remove_replaced(
@@ -270,7 +310,7 @@ def node_save(state: GraphState) -> dict:
                 (state["user_id"], store_id, purchase and purchase.purchased_at),
             ).fetchone()
             if existing:
-                # Raising rolls back the store upsert too, and S3 (below) is never reached.
+                # Raising rolls back the store upsert too (and node_save removes the new photo).
                 raise DuplicatePurchase(existing[0])
             # The conflicting purchase was deleted between the INSERT and this SELECT: the receipt is
             # free now, so insert again.
@@ -311,30 +351,10 @@ def node_save(state: GraphState) -> dict:
                 (purchase_id, hit_products),
             )
 
-        # Upload last, still inside the transaction: if S3 fails, the rows above roll back.
-        cancelled = state.get("is_cancelled") or (lambda: False)
-        if cancelled():  # nothing to undo yet: skip the upload
-            raise UploadCancelled
-        s3.put_object(
-            Bucket=S3_BUCKET_NAME,
-            Key=key,
-            Body=state["image"],
-            ContentType=state["media_type"],
-        )
-        # The last word before the commit: a cancel that came during the upload wins, and rolls back.
+        # The last word before the commit: a cancel that came during the work above (or the upload)
+        # wins, and rolls back.
         # ponytail: a cancel landing between this check and the commit (microseconds) still saves;
         # the job then turns `done` (see the router) and the frontend opens the purchase.
         if cancelled():
-            s3.delete_object(Bucket=S3_BUCKET_NAME, Key=key)
             raise UploadCancelled
-
-    # Committed: only now the old photo can go (before, a failure would leave a live purchase pointing
-    # to a deleted image). Best effort: the worst case is an orphan object, never a lost purchase.
-    if old_key:
-        try:
-            s3.delete_object(Bucket=S3_BUCKET_NAME, Key=old_key)
-        except Exception:
-            log.warning(
-                "Could not remove the replaced photo %s", old_key, exc_info=True
-            )
-    return {}
+    return old_key

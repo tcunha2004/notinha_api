@@ -163,7 +163,7 @@ def test_same_store_date_and_time_is_refused_before_any_insert(monkeypatch):
         save_node.node_save(again)
     assert e.value.purchase_id == first["uuid"]
     assert row("SELECT count(*) FROM purchases WHERE id = %s", again["uuid"]) == (0,)
-    assert len(s3.keys) == 1  # the second photo never reached S3
+    assert len(s3.keys) == 1  # the second photo was removed
 
     # Another user with the same receipt is not a duplicate.
     save_node.node_save(state(new_user()))
@@ -172,14 +172,16 @@ def test_same_store_date_and_time_is_refused_before_any_insert(monkeypatch):
 def test_concurrent_saves_of_the_same_receipt_make_one_purchase(monkeypatch):
     """The duplicate check can't be a SELECT: both saves would pass it before either commits."""
 
-    class SlowS3(FakeS3):
-        def put_object(self, **kw):
-            # Keeps the first transaction open while the second one runs.
-            time.sleep(0.5)
-            super().put_object(**kw)
-
-    s3 = SlowS3()
+    s3 = FakeS3()
     monkeypatch.setattr(save_node, "s3", s3)
+    remembered = save_node.remembered_category
+
+    def slow_remembered(*args):
+        # Keeps the first transaction open (after its purchase insert) while the second one runs.
+        time.sleep(0.25)
+        return remembered(*args)
+
+    monkeypatch.setattr(save_node, "remembered_category", slow_remembered)
     user_id = new_user()
     states = [state(user_id), state(user_id)]
     results = []
@@ -439,6 +441,37 @@ def test_s3_failure_rolls_back_db(monkeypatch):
     s = state(new_user())
     with pytest.raises(RuntimeError):
         save_node.node_save(s)
+    assert row("SELECT count(*) FROM purchases WHERE id = %s", s["uuid"]) == (0,)
+
+
+def test_no_transaction_is_open_while_the_photo_uploads(monkeypatch):
+    """A transaction held across S3 would keep row locks (shared gtins and brands) and a pool
+    connection for the whole upload: other users' saves would wait on it, or deadlock."""
+    open_transactions = []
+
+    class WatchingS3(FakeS3):
+        def put_object(self, **kw):
+            open_transactions.append(
+                row(
+                    """SELECT count(*) FROM pg_stat_activity
+                       WHERE datname = current_database() AND state LIKE 'idle in transaction%%'"""
+                )[0]
+            )
+            super().put_object(**kw)
+
+    monkeypatch.setattr(save_node, "s3", WatchingS3())
+    save_node.node_save(state(new_user()))
+    assert open_transactions == [0]
+
+
+def test_a_failed_save_removes_the_uploaded_photo(monkeypatch):
+    s3 = FakeS3()
+    monkeypatch.setattr(save_node, "s3", s3)
+    s = state(new_user())
+    s["save_status"] = "not-a-status"  # the purchases CHECK constraint refuses it
+    with pytest.raises(psycopg.errors.CheckViolation):
+        save_node.node_save(s)
+    assert s3.keys == []
     assert row("SELECT count(*) FROM purchases WHERE id = %s", s["uuid"]) == (0,)
 
 
