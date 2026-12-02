@@ -6,7 +6,7 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
 
 ## Run
 
-1. Start Redis from the parent folder (`~/dev/notinha/`):
+1. Start Redis and Postgres from the parent folder (`~/dev/notinha/`):
 
    ```bash
    docker compose up -d
@@ -20,6 +20,7 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
    | `AWS_REGION`       | yes      |                                                      |
    | `S3_BUCKET_NAME`   | yes      |                                                      |
    | `DATABASE_URL`     | no       | `postgresql://notinha:notinha@localhost:5432/notinha` |
+   | `TEST_DATABASE_URL`| no       | tests only: `postgresql://notinha:notinha@localhost:5432/notinha_test` |
    | `REDIS_URL`        | no       | `redis://localhost:6379/0`                           |
    | `COOKIE_SECURE`    | no       | `true` (set `false` for local http only)             |
    | `TAVILY_API_KEY`   | no       | unset = skip the store logo search                   |
@@ -34,7 +35,14 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
    `.env.example` has all of them: `cp .env.example .env`. AWS credentials come from boto3's usual
    chain (profile, SSO, role, or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`).
 
-3. Start the API (serves on http://localhost:8000):
+3. Bring the database up to date (see [Database migrations](#database-migrations); a brand-new
+   Postgres volume is already up to date):
+
+   ```bash
+   PYTHONPATH=src uv run python -m api.migrate
+   ```
+
+4. Start the API (serves on http://localhost:8000):
 
    ```bash
    uv run fastapi dev src/api/main.py
@@ -46,7 +54,18 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
 uv run pytest
 ```
 
-Tests use `fakeredis` and a patched Google verifier, so they need neither Redis nor network.
+Redis is `fakeredis` and the Google verifier is patched, so no network is needed. The SQL tests need
+Postgres (`docker compose up -d postgres` in the parent folder) and use their **own** database, never the
+dev one:
+
+- `TEST_DATABASE_URL` (default `postgresql://notinha:notinha@localhost:5432/notinha_test`) is created if
+  missing and migrated by the migration runner, so the tests also exercise the migrations.
+- Each test starts and ends with every table empty (schema_version aside): nothing is left behind.
+- The tests ignore `DATABASE_URL` and `.env`, and refuse a `TEST_DATABASE_URL` that points at the
+  database called `notinha`.
+- With Postgres down the SQL tests **error** with how to start it. They are never skipped.
+
+CI (`.github/workflows/ci.yml`) runs ruff and pytest against a Postgres 17 service on every pull request.
 
 ## Auth endpoints
 
@@ -69,23 +88,12 @@ Run it by hand (uses `DATABASE_URL` from `.env`):
 PYTHONPATH=src uv run python -m workflow.smart_list
 ```
 
-It needs the tables and the column added to `db/schema.sql`, which only runs on an empty Postgres
-volume. To keep the data of an existing database, apply just the new part (from the parent folder):
-
-```bash
-docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_smart_list.sql
-```
-
-Databases created before the list v2 (product names grouped into items by the LLM) also need:
-
-```bash
-docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_smart_list_v2.sql
-```
+It needs the migrations applied (see [Database migrations](#database-migrations)).
 
 ### Deploy (AWS Lambda + EventBridge)
 
-The Lambda can't reach a Postgres on your machine: it needs a hosted database (Supabase/Neon) with
-`db/schema.sql` applied.
+The Lambda can't reach a Postgres on your machine: it needs a hosted database (Supabase/Neon) migrated
+with `python -m api.migrate`.
 
 Environment variables of the function:
 
@@ -113,11 +121,37 @@ Environment variables of the function:
 
 ## Cache de códigos de barras
 
-Upload looks each valid barcode up in the `gtins` table, and searches the new ones on Tavily. To add the
-table to an existing database (from the parent folder):
+Upload looks each valid barcode up in the `gtins` table, and searches the new ones on Tavily.
+A wrong entry is fixed by deleting it (`DELETE FROM gtins WHERE gtin = '0789…'`): the next receipt searches it again.
+
+## Database migrations
+
+The schema lives in numbered SQL files, `db/migrations/NNNN_name.sql`, applied in order and recorded in the
+`schema_version` table:
 
 ```bash
-docker compose exec -T postgres psql -U notinha -d notinha < notinha_api/db/upgrade_gtin_cache.sql
+PYTHONPATH=src uv run python -m api.migrate   # applies what is pending; uses DATABASE_URL (env or .env)
 ```
 
-A wrong entry is fixed by deleting it (`DELETE FROM gtins WHERE gtin = '0789…'`): the next receipt searches it again.
+- Every file runs in its own transaction, recorded in the same one: a failing file changes nothing and
+  stops the run. An advisory lock makes two runs at once safe.
+- **New database** (empty Postgres volume): the compose Postgres runs `db/schema.sql`, the complete current
+  schema, which already lists every migration as applied. Nothing else to run.
+- **Existing database** (built before migrations existed, no `schema_version`): the runner treats it as
+  being at `0001_baseline`, keeps its data and applies the rest. Recreating the volume is never needed.
+- **Production**: run the command against the production `DATABASE_URL` as a release step, **before** the new
+  API version or Lambda image starts (the API and the Lambda share one database). The running version keeps
+  working while it runs, so a migration must be backward compatible with the code still deployed (add, then
+  switch the code, then remove in a later release).
+
+### Adding a migration
+
+1. Create `db/migrations/NNNN_what_it_does.sql` with the next number (`0005_...`). Plain SQL, no
+   `BEGIN`/`COMMIT` (the runner adds the transaction). Data migrations go in the same file.
+2. Apply the same change to `db/schema.sql` and add the file name (without `.sql`) to its
+   `INSERT INTO schema_version`.
+3. Run `uv run pytest tests/test_migrate.py`: it fails if `schema.sql` and baseline + migrations disagree.
+4. Never edit a migration that was already merged: add a new one.
+
+The transaction has two limits: `CREATE INDEX CONCURRENTLY` can't run inside it (run it by hand), and a value
+added with `ALTER TYPE ... ADD VALUE` can't be used in the same file.
