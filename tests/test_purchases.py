@@ -3,6 +3,7 @@
 from datetime import datetime
 from uuid import uuid4
 
+import boto3
 import psycopg
 import pytest
 from test_save_node import (
@@ -413,3 +414,19 @@ def test_unknown_category_is_rejected(saved):
     assert (
         client.patch(f"/purchases/{pid}/items/{item_id}", json=body).status_code == 422
     )
+
+
+def test_photo_links_are_sigv4_on_the_regional_host():
+    """On S3's global host a link is redirected (a 400 once signed with SigV4): checked against a real bucket."""
+    s3 = boto3.client(
+        "s3",
+        region_name="sa-east-1",
+        aws_access_key_id="k",
+        aws_secret_access_key="s",
+        config=save_node.s3.meta.config,
+    )
+    url = s3.generate_presigned_url(
+        "get_object", Params={"Bucket": "test-bucket", "Key": "u/p.jpg"}
+    )
+    assert url.startswith("https://test-bucket.s3.sa-east-1.amazonaws.com/u/p.jpg?")
+    assert "X-Amz-Signature=" in url

@@ -8,6 +8,7 @@ from uuid import UUID
 
 import boto3
 import psycopg
+from botocore.config import Config
 
 from common.db import connect
 from common.names import brand_key
@@ -18,7 +19,13 @@ from workflow.extraction.state import GraphState
 
 log = logging.getLogger(__name__)
 
-s3 = boto3.client("s3", region_name=AWS_REGION)
+# Photo links (purchases router) on the bucket's regional host, signed with SigV4. boto3's default puts them
+# on the global host, which S3 answers with a redirect (or a 400 once signed with SigV4), with legacy SigV2.
+s3 = boto3.client(
+    "s3",
+    region_name=AWS_REGION,
+    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+)
 
 
 class DuplicatePurchase(Exception):
