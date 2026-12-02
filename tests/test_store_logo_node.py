@@ -27,6 +27,48 @@ def test_pick_logo_skips_photos_and_upgrades_http():
     assert logo_node.pick_logo(images[:2]) is None
 
 
+def test_pick_logo_matches_logo_as_a_word_not_a_substring():
+    def pick(url, description=""):
+        return logo_node.pick_logo([{"url": url, "description": description}])
+
+    for url in (
+        "https://cdn.x.com/img/logo-mercado.png",
+        "https://cdn.x.com/img/brand_logo.svg",
+        "https://cdn.x.com/logos/epa.png",
+        "https://cdn.x.com/Logo.PNG",
+        "https://cdn.x.com/img.png?type=logo&w=200",
+    ):
+        assert pick(url) == url
+    assert pick("https://cdn.x.com/a.png", "Logo da EPA") == "https://cdn.x.com/a.png"
+    for url in (
+        "https://x.com/catalogo/ofertas.jpg",
+        "https://x.com/blogo/post.jpg",
+        "https://catalogo.x.com/a.jpg",
+    ):
+        assert pick(url) is None
+    assert pick("https://x.com/a.png", "Catalogo de ofertas") is None
+
+
+def test_brand_name_keeps_letters_of_alphanumeric_cnpj(monkeypatch):
+    urls = []
+
+    def get(url, **kw):
+        urls.append(url)
+        return FakeResponse(200, {"nome_fantasia": "EPA"})
+
+    monkeypatch.setattr(logo_node.httpx, "get", get)
+    assert logo_node.brand_name("12.ABC.345/01DE-35", None) == "EPA"
+    assert logo_node.brand_name("12.abc.345/01de-35", None) == "EPA"
+    assert urls == ["https://brasilapi.com.br/api/cnpj/v1/12ABC34501DE35"] * 2
+
+
+def test_brand_name_falls_back_when_registry_rejects_cnpj(monkeypatch):
+    monkeypatch.setattr(
+        logo_node.httpx, "get", lambda url, **kw: FakeResponse(400, {"message": "x"})
+    )
+    assert logo_node.brand_name("12.ABC.345/01DE-35", "DMA S/A") == "DMA S/A"
+
+
 def test_find_logo_searches_brand_name_from_cnpj(monkeypatch):
     queries = []
     monkeypatch.setattr(
