@@ -2,7 +2,6 @@ import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal
-from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -105,8 +104,9 @@ class Item(TranscribedItem):
 
     category: ItemCategory | None = None
     product: Product | None = None
-    product_id: UUID | None = None  # from the gtins cache: the product is already known
-    used_search: bool = False  # the product came from a web search result: it may enter the gtins cache
+    used_search: bool = (
+        False  # the product came from a web search result: it may enter the gtins cache
+    )
 
 
 def _cnpj_check_digit(base: str) -> str:

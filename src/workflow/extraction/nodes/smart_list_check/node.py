@@ -2,8 +2,8 @@ import logging
 
 import psycopg
 
-from api.config.config import DATABASE_URL
-from workflow.extraction.nodes.save.node import brand_key
+from common.db import connect
+from common.names import brand_key
 from workflow.extraction.state import GraphState
 from workflow.smart_list.names import item_keys
 
@@ -43,8 +43,14 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
     if not hits:
         return
     keys = list(set(hits.values()))
-    conn.execute("UPDATE purchase_items SET smart_list_hit = true WHERE id = ANY(%s)", (list(hits),))
-    conn.execute("DELETE FROM smart_list_items WHERE user_id = %s AND key = ANY(%s)", (user_id, keys))
+    conn.execute(
+        "UPDATE purchase_items SET smart_list_hit = true WHERE id = ANY(%s)",
+        (list(hits),),
+    )
+    conn.execute(
+        "DELETE FROM smart_list_items WHERE user_id = %s AND key = ANY(%s)",
+        (user_id, keys),
+    )
     # The receipt has the real date and quantity: it replaces the checks made around that purchase.
     conn.execute(
         f"DELETE FROM smart_list_checks WHERE user_id = %s AND key = ANY(%s) AND {_NEARBY}",
@@ -53,9 +59,16 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
 
 
 def node_smart_list_check(state: GraphState) -> dict:
+    # A re-read: the first read already settled the list, and its hits were carried to this purchase by
+    # the save node. Settling again would eat list items and checks made since, which belong to other
+    # purchases.
+    # ponytail: a line the first read missed and the re-read finds is not settled; compare with the
+    # old purchase's hits here if that bites.
+    if state.get("replace_purchase_id"):
+        return {}
     # The receipt is already saved: the list must never fail the upload.
     try:
-        with psycopg.connect(DATABASE_URL) as conn:  # one transaction
+        with connect() as conn:  # one transaction
             _check_off(conn, state["user_id"], state["uuid"])
     except Exception:
         log.exception("Smart list check failed for purchase %s", state["uuid"])

@@ -16,7 +16,9 @@ from workflow.extraction.state import GraphState
 log = logging.getLogger(__name__)
 
 
-def render_items(entries: list[tuple[str, list[Item]]], search_results: dict[str, list[dict]]) -> str:
+def render_items(
+    entries: list[tuple[str, list[Item]]], search_results: dict[str, list[dict]]
+) -> str:
     """One <item> block per entry, numbered by its position. A group is described by its first line."""
     blocks = []
     for n, (_, group) in enumerate(entries):
@@ -35,12 +37,14 @@ def render_items(entries: list[tuple[str, list[Item]]], search_results: dict[str
 
 def node_interpret(state: GraphState) -> dict:
     data = state["data"]  # type: ignore[typeddict-item]
-    items = cast(list[Item], data.items)  # the lookup node turned every line into an Item
+    items = cast(
+        list[Item], data.items
+    )  # the lookup node turned every line into an Item
 
     # Lines the cache didn't resolve; a repeated barcode is one entry.
     groups: dict[str, list[int]] = {}
     for n, item in enumerate(items):
-        if item.product_id is None:
+        if item.product is None:  # the lookup node fills it from the gtins cache
             groups.setdefault(item.code or f"line-{n}", []).append(n)
     if not groups:
         return {}
@@ -54,7 +58,8 @@ def node_interpret(state: GraphState) -> dict:
             [
                 SystemMessage(content=interpret_system_prompt),
                 HumanMessage(
-                    content=interpret_user_prompt + render_items(entries, search_results)
+                    content=interpret_user_prompt
+                    + render_items(entries, search_results)
                 ),
             ]
         )
@@ -72,6 +77,10 @@ def node_interpret(state: GraphState) -> dict:
                 # used_search opens the shared cache: the LLM can't claim it for an item it got no results for.
                 searched = bool(search_results.get(gtin_key(items[p].code)))  # type: ignore[arg-type]
                 updated[p] = items[p].model_copy(
-                    update={"product": r.product, "category": r.category, "used_search": r.used_search and searched}
+                    update={
+                        "product": r.product,
+                        "category": r.category,
+                        "used_search": r.used_search and searched,
+                    }
                 )
     return {"data": data.model_copy(update={"items": updated})}

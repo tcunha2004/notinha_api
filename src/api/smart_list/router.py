@@ -1,15 +1,18 @@
 """Lista Inteligente: the day's list (written by workflow/smart_list), checking items off and the
 "Falta a nota" warning."""
 
+from typing import Annotated
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Response
-from psycopg.rows import dict_row
+import redis
+from fastapi import APIRouter, Depends, HTTPException, Response
 
-from api.config.config import DATABASE_URL
+from api.auth.auth import get_redis
+from api.background.smart_list import is_refreshing
 from api.purchases.router import User, _when
-from workflow.extraction.nodes.save.node import brand_key
+from common.db import connect
+from common.names import brand_key
 from workflow.smart_list.cycles import MIN_DAYS, StoreTotal, rank_stores
 from workflow.smart_list.names import item_keys
 
@@ -43,7 +46,9 @@ _HISTORY_SQL = f"""
     WHERE p.user_id = %s AND {_when("p")} >= current_date - 365"""
 
 
-def _store_totals(items: list[dict], stores: list[dict]) -> tuple[list[dict], float | None]:
+def _store_totals(
+    items: list[dict], stores: list[dict]
+) -> tuple[list[dict], float | None]:
     """The stores that price at least one item (never R$ 0 for "no price"), best first, and the savings."""
     totals = []
     for store in stores:
@@ -52,11 +57,13 @@ def _store_totals(items: list[dict], stores: list[dict]) -> tuple[list[dict], fl
             totals.append(StoreTotal(store["id"], round(sum(prices), 2), len(prices)))
     ranked, saving = rank_stores(totals)
     by_id = {s["id"]: s for s in stores}
-    return [{**by_id[t.store_id], "total": t.total, "covered": t.covered} for t in ranked], saving
+    return [
+        {**by_id[t.store_id], "total": t.total, "covered": t.covered} for t in ranked
+    ], saving
 
 
 def load_smart_list(user_id: str) -> dict:
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:  # type: ignore
+    with connect(dict_rows=True) as conn:
         items = conn.execute(_ITEMS_SQL, (user_id,)).fetchall()
         stores = conn.execute(_STORES_SQL, (user_id,)).fetchall()
         warning = conn.execute(_WARNING_SQL, (user_id,)).fetchone()
@@ -80,15 +87,17 @@ def load_smart_list(user_id: str) -> dict:
 
 
 @router.get("")
-def get_smart_list(user_id: User):
-    return load_smart_list(user_id)
+def get_smart_list(user_id: User, r: Annotated[redis.Redis, Depends(get_redis)]):
+    # `refreshing`: a list is being generated right now (after a receipt), so an empty list is not final.
+    return {**load_smart_list(user_id), "refreshing": is_refreshing(r, user_id)}
 
 
 def _require_item(conn: psycopg.Connection, item_id: UUID, user_id: str) -> None:
     """404 unless the item is the user's. Locks it until commit, so two requests for the same item
     run one after the other (otherwise both would insert a check: a double purchase)."""
     if not conn.execute(
-        "SELECT 1 FROM smart_list_items WHERE id = %s AND user_id = %s FOR UPDATE", (item_id, user_id)
+        "SELECT 1 FROM smart_list_items WHERE id = %s AND user_id = %s FOR UPDATE",
+        (item_id, user_id),
     ).fetchone():
         raise HTTPException(status_code=404, detail="Item not found")
 
@@ -96,7 +105,7 @@ def _require_item(conn: psycopg.Connection, item_id: UUID, user_id: str) -> None
 @router.post("/items/{item_id}/check", status_code=204)
 def check_item(item_id: UUID, user_id: User):
     """Idempotent: the app resends checks made offline."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         _require_item(conn, item_id, user_id)
         conn.execute(
             """INSERT INTO smart_list_checks (user_id, key, amount, measure)
@@ -111,7 +120,7 @@ def check_item(item_id: UUID, user_id: User):
 
 @router.delete("/items/{item_id}/check", status_code=204)
 def uncheck_item(item_id: UUID, user_id: User):
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         _require_item(conn, item_id, user_id)
         conn.execute(
             """DELETE FROM smart_list_checks c USING smart_list_items s
@@ -124,9 +133,10 @@ def uncheck_item(item_id: UUID, user_id: User):
 
 @router.post("/warning/dismiss", status_code=204)
 def dismiss_warning(user_id: User):
-    """"Não tenho a nota": the checks keep counting as purchases, the warning goes away."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    """ "Não tenho a nota": the checks keep counting as purchases, the warning goes away."""
+    with connect() as conn:
         conn.execute(
-            "UPDATE smart_list_checks SET dismissed = true WHERE user_id = %s AND warned", (user_id,)
+            "UPDATE smart_list_checks SET dismissed = true WHERE user_id = %s AND warned",
+            (user_id,),
         )
     return Response(status_code=204)

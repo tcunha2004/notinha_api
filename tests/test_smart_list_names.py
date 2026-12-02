@@ -3,14 +3,17 @@
 from datetime import date, datetime
 
 import psycopg
+import pytest
 from test_interpret_node import FakeLLM
-from test_save_node import new_user  # skips when Postgres is down
+from test_save_node import new_user
 
-from api.config.config import DATABASE_URL
+from common.db import DATABASE_URL
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.nodes.group_names import node as group_node
 from workflow.smart_list.nodes.group_names.models import Grouping, GroupingResponse
 from workflow.smart_list.state import Line
+
+pytestmark = pytest.mark.usefixtures("test_db")
 
 
 def q(sql, *args):
@@ -20,15 +23,34 @@ def q(sql, *args):
 
 
 def line(name, day=1):
-    return Line(brand_key(name), name, "LATICÍNIOS", None, datetime(2026, 11, day, 10), 6, "UN", 30.0, 1000, "ml")
+    return Line(
+        brand_key(name),
+        name,
+        "LATICÍNIOS",
+        None,
+        datetime(2026, 11, day, 10),
+        6,
+        "UN",
+        30.0,
+        1000,
+        "ml",
+    )
 
 
 def known(user_id, name_key, item_key, item_name):
-    q("INSERT INTO smart_list_names VALUES (%s, %s, %s, %s)", user_id, name_key, item_key, item_name)
+    q(
+        "INSERT INTO smart_list_names VALUES (%s, %s, %s, %s)",
+        user_id,
+        name_key,
+        item_key,
+        item_name,
+    )
 
 
 def run(user_id, lines):
-    return group_node.node_group_names({"user_id": user_id, "today": date(2026, 11, 15), "lines": lines})
+    return group_node.node_group_names(
+        {"user_id": user_id, "today": date(2026, 11, 15), "lines": lines}
+    )
 
 
 def recording(monkeypatch, answer):
@@ -46,10 +68,15 @@ def recording(monkeypatch, answer):
 
 def test_new_names_are_grouped_once_and_kept(monkeypatch):
     user_id = new_user()
-    calls = recording(monkeypatch, {"Leite integral": "Leite integral", "Leite UHT integral": "Leite integral"})
+    calls = recording(
+        monkeypatch,
+        {"Leite integral": "Leite integral", "Leite UHT integral": "Leite integral"},
+    )
     lines = [line("Leite integral", 1), line("Leite UHT integral", 8)]
     out = run(user_id, lines)
-    assert [(l.key, l.name) for l in out["lines"]] == [("leite integral", "Leite integral")] * 2
+    assert [(l.key, l.name) for l in out["lines"]] == [
+        ("leite integral", "Leite integral")
+    ] * 2
     assert calls == [(["Leite integral", "Leite UHT integral"], [])]
     run(user_id, lines)  # every name known now: no second LLM call
     assert len(calls) == 1
@@ -92,12 +119,21 @@ def test_group_sends_new_names_and_existing_items_to_the_llm(monkeypatch):
 
 
 def test_group_ignores_names_it_was_not_asked(monkeypatch):
-    llm = FakeLLM(GroupingResponse(groups=[Grouping(name="Outro", item="X"), Grouping(name="Café", item=" Café ")]))
+    llm = FakeLLM(
+        GroupingResponse(
+            groups=[
+                Grouping(name="Outro", item="X"),
+                Grouping(name="Café", item=" Café "),
+            ]
+        )
+    )
     monkeypatch.setattr(group_node, "LLM", llm)
     assert group_node.group(["Café"], []) == {"Café": "Café"}
 
 
 def test_group_matches_the_echoed_name_ignoring_case_and_spacing(monkeypatch):
-    llm = FakeLLM(GroupingResponse(groups=[Grouping(name=" café  EM pó ", item="Café")]))
+    llm = FakeLLM(
+        GroupingResponse(groups=[Grouping(name=" café  EM pó ", item="Café")])
+    )
     monkeypatch.setattr(group_node, "LLM", llm)
     assert group_node.group(["Café em pó"], []) == {"Café em pó": "Café"}

@@ -2,21 +2,26 @@ import logging
 import re
 
 import httpx
-import psycopg
 
+from common.db import connect
+from common.settings import TAVILY_API_KEY
 from workflow.extraction.state import GraphState
-from api.config.config import DATABASE_URL, TAVILY_API_KEY
 
 log = logging.getLogger(__name__)
 
 
 def pick_logo(images: list[dict]) -> str | None:
     """First image that Tavily describes (or names) as a logo. No logo is better than a wrong photo."""
-    # ponytail: naive keyword match; let the LLM choose among the descriptions if it picks badly.
+    # ponytail: naive word match (so "catalogo" is not a logo); let the LLM choose among the descriptions if it picks badly.
     for image in images:
         url = image.get("url") or ""
-        text = f"{image.get('description') or ''} {url}".lower()
-        if url.startswith(("https://", "http://")) and "logo" in text:
+        text = f"{image.get('description') or ''} {url}"
+        text = re.sub(
+            r"([a-z])([A-Z])", r"\1 \2", text
+        ).lower()  # BrandLogo -> brand logo
+        if url.lower().startswith(("https://", "http://")) and re.search(
+            r"(?<![a-z])logo(?:s|tipos?|marca)?(?![a-z])", text
+        ):
             return (
                 "https://" + url.split("://", 1)[1]
             )  # the https app can't show http images
@@ -25,8 +30,8 @@ def pick_logo(images: list[dict]) -> str | None:
 
 def brand_name(cnpj: str, fallback: str | None) -> str | None:
     """The receipt prints the legal name ("DMA DISTRIBUIDORA S/A"); the brand ("EPA") comes from the CNPJ registry."""
-    digits = re.sub(r"\D", "", cnpj)
-    r = httpx.get(f"https://brasilapi.com.br/api/cnpj/v1/{digits}", timeout=10)
+    key = re.sub(r"[^0-9A-Z]", "", cnpj.upper())  # alphanumeric CNPJ: keep the letters
+    r = httpx.get(f"https://brasilapi.com.br/api/cnpj/v1/{key}", timeout=10)
     return (r.json().get("nome_fantasia") if r.is_success else None) or fallback
 
 
@@ -57,10 +62,12 @@ def node_store_logo(state: GraphState) -> dict:
     if not TAVILY_API_KEY or not store or not store.id:
         return {}
 
-    # Search once per store: the next receipt from the same CNPJ reuses the saved logo.
-    with psycopg.connect(DATABASE_URL) as conn:
+    # Search once per store of the user: their next receipt from the same CNPJ reuses the saved logo.
+    # Never another user's row: a fake name under a real CNPJ must not feed anyone else's logo.
+    with connect() as conn:
         row = conn.execute(
-            "SELECT logo FROM stores WHERE cnpj = %s", (store.id,)
+            "SELECT logo FROM stores WHERE user_id = %s AND cnpj = %s",
+            (state["user_id"], store.id),
         ).fetchone()
     if row and row[0]:
         return {}

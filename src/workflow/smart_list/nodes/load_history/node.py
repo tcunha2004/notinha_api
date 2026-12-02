@@ -1,7 +1,5 @@
-import psycopg
-
-from api.config.config import DATABASE_URL
-from workflow.extraction.nodes.save.node import brand_key
+from common.db import connect
+from common.names import brand_key
 from workflow.smart_list.state import Check, GraphState, Line
 
 # When the purchase happened; unreadable date: the upload time. Same as _when() in api/purchases/router.py.
@@ -10,7 +8,7 @@ _WHEN = "COALESCE(p.purchased_at, p.created_at AT TIME ZONE 'America/Sao_Paulo')
 
 def node_load_history(state: GraphState) -> dict:
     args = (state["user_id"], state["today"])
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         lines = conn.execute(
             f"""SELECT pr.name, i.category::text, p.store_id::text, {_WHEN} AS at,
                        i.quantity::float8, i.unit, i.total_amount::float8,
