@@ -283,6 +283,60 @@ def test_items_carry_the_previous_purchase_unit_price(saved, redis_client):
     assert lines[-1]["previous_unit_price"] is None
 
 
+def test_previous_unit_price_is_the_first_priced_line_of_the_moment_before():
+    """An unpriced line is skipped, and a purchase at the same date/time (another store) is not before."""
+    sub = f"sub-{uuid4()}"
+    user = upsert_user(
+        {"sub": sub, "email": f"{sub}@t.com", "name": "Bia", "picture": ""}
+    )
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+
+        def one(sql, *args):
+            return conn.execute(sql, args).fetchone()[0]  # type: ignore[index]
+
+        x = one(
+            "INSERT INTO products (user_id, name) VALUES (%s, 'X') RETURNING id", user
+        )
+
+        def purchase(at, *prices):
+            store = one(
+                "INSERT INTO stores (user_id, cnpj, name) VALUES (%s, %s, 'S') RETURNING id",
+                user,
+                str(uuid4()),
+            )
+            pid = one(
+                """INSERT INTO purchases (user_id, store_id, purchased_at, s3_object_key, status)
+                   VALUES (%s, %s, %s, 'k', 'ok') RETURNING id""",
+                user,
+                store,
+                at,
+            )
+            for position, price in enumerate(prices, 1):
+                conn.execute(
+                    """INSERT INTO purchase_items
+                           (purchase_id, position, product_id, quantity, unit, unit_price, total_amount)
+                       VALUES (%s, %s, %s, 1, 'UN', %s, %s)""",
+                    (pid, position, x, price, price),
+                )
+            return pid
+
+        first = purchase(datetime(2026, 1, 1, 10), None, 5)
+        second = purchase(datetime(2026, 1, 8, 10), 7)
+        same_time = purchase(datetime(2026, 1, 8, 10), None, 8)
+        third = purchase(datetime(2026, 1, 15, 10), None, 9)
+
+    prev = {
+        p["id"]: [i["previous_unit_price"] for i in p["items"]]
+        for p in purchases_api.load_purchases(user)
+    }
+    assert prev[first] == [None, None]
+    assert prev[second] == [5]  # first's unpriced line doesn't count
+    assert prev[same_time] == [5, 5]  # second, at the same moment, isn't before it
+    assert prev[third] == [7, 7]  # the moment before: its first priced line, any store
+    one_purchase = purchases_api.load_purchases(user, third)[0]["items"]
+    assert [i["previous_unit_price"] for i in one_purchase] == [7, 7]
+
+
 def test_product_brand_and_logo_come_from_brands(saved):
     client, pid = saved
     banana = client.get(f"/purchases/{pid}").json()["items"][1]

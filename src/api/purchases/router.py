@@ -29,31 +29,40 @@ def _when(alias: str) -> str:
 
 # Numbers come back as float8 so they reach the frontend as JSON numbers, not strings.
 # previous_unit_price (price trend): what the user paid per unit for the same product, sold in the
-# same unit, in their latest purchase before this one. NULL for a product's first purchase.
+# same unit, in their latest purchase before this one (its first priced line). NULL for a product's
+# first purchase. One window over the user's lines, not a search per line: that search costs
+# (lines of a product)², seconds for someone who has bought the same things every week for years.
 _ITEMS_SQL = f"""
+    WITH paid AS (  -- per product, unit and moment: the price of its first priced line, if any
+        SELECT i.product_id, COALESCE(i.unit, 'UN') AS unit, {_when("p")} AS at,
+               (array_agg(i.unit_price ORDER BY i.position)
+                    FILTER (WHERE i.unit_price IS NOT NULL))[1] AS price
+        FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
+        WHERE p.user_id = %(user)s AND i.product_id IS NOT NULL
+        GROUP BY 1, 2, 3
+    ), prev AS (  -- the latest earlier moment that has a price
+        SELECT product_id, unit, at, max(at) FILTER (WHERE price IS NOT NULL) OVER (
+                   PARTITION BY product_id, unit ORDER BY at
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before
+        FROM paid
+    )
     SELECT i.id, i.purchase_id, i.position, i.raw_description, i.code,
            COALESCE(i.quantity, 0)::float8 AS quantity, COALESCE(i.unit, 'UN') AS unit,
            COALESCE(i.unit_price, 0)::float8 AS unit_price, i.discount::float8 AS discount,
            COALESCE(i.total_amount, 0)::float8 AS total_amount, {_FLAGGED} AS flagged,
            i.category::text AS category, i.smart_list_hit,
-           prev.unit_price::float8 AS previous_unit_price,
+           earlier.price::float8 AS previous_unit_price,
            pr.id AS product_id, pr.name AS product_name,
            b.name AS product_brand, b.logo AS product_brand_logo,
            pr.package_size::float8 AS product_package_size, pr.package_unit AS product_package_unit
     FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
     LEFT JOIN products pr ON pr.id = i.product_id
     LEFT JOIN brands b ON b.id = pr.brand_id
-    LEFT JOIN LATERAL (
-        SELECT pi.unit_price
-        FROM purchase_items pi JOIN purchases pp ON pp.id = pi.purchase_id
-        WHERE pi.product_id = i.product_id AND pp.user_id = p.user_id
-          AND pi.unit_price IS NOT NULL
-          AND COALESCE(pi.unit, 'UN') = COALESCE(i.unit, 'UN')
-          AND {_when("pp")} < {_when("p")}
-        ORDER BY {_when("pp")} DESC, pi.position
-        LIMIT 1
-    ) prev ON true
-    WHERE p.user_id = %s AND (%s::uuid IS NULL OR p.id = %s)
+    LEFT JOIN prev ON prev.product_id = i.product_id AND prev.unit = COALESCE(i.unit, 'UN')
+                  AND prev.at = {_when("p")}
+    LEFT JOIN paid earlier ON earlier.product_id = prev.product_id AND earlier.unit = prev.unit
+                          AND earlier.at = prev.before
+    WHERE p.user_id = %(user)s AND (%(purchase)s::uuid IS NULL OR p.id = %(purchase)s)
     ORDER BY i.position"""
 
 # Unreadable total: 0, so the "Diferença" row shows it.
@@ -62,7 +71,7 @@ _PURCHASES_SQL = f"""
            COALESCE(p.total_amount, 0)::float8 AS total_amount,
            s.cnpj, s.name AS store_name, s.address, s.logo
     FROM purchases p LEFT JOIN stores s ON s.id = p.store_id
-    WHERE p.user_id = %s AND (%s::uuid IS NULL OR p.id = %s)
+    WHERE p.user_id = %(user)s AND (%(purchase)s::uuid IS NULL OR p.id = %(purchase)s)
     ORDER BY purchased_at DESC"""
 
 # Re-checked after every item change: ok only when every line has a total and they add up to the receipt.
@@ -82,7 +91,7 @@ _PRODUCT_FIELDS = ("id", "name", "brand", "brand_logo", "package_size", "package
 def load_purchases(user_id: str, purchase_id: UUID | None = None) -> list[dict]:
     """The user's purchases (newest first) with store and items, shaped like the frontend's Purchase."""
     with connect(dict_rows=True) as conn:
-        args = (user_id, purchase_id, purchase_id)
+        args = {"user": user_id, "purchase": purchase_id}
         rows = conn.execute(_PURCHASES_SQL, args).fetchall()
         items = conn.execute(_ITEMS_SQL, args).fetchall()
 
