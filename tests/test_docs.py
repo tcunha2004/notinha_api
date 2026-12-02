@@ -1,16 +1,14 @@
-"""The docs and .env.example must keep up with the environment variables the code reads."""
+"""The docs and .env.example must keep up with the environment variables the code reads (every module under src/)."""
 
 import re
 from pathlib import Path
 
-import api.config.config as config_module
-
 ROOT = Path(__file__).parent.parent
-CONFIG_VARS = set(
-    re.findall(
-        r'os\.(?:environ\[|getenv\()"(\w+)"', Path(config_module.__file__).read_text()
-    )
-)
+CONFIG_VARS = {
+    v
+    for f in (ROOT / "src").rglob("*.py")
+    for v in re.findall(r'os\.(?:environ\[|getenv\()"(\w+)"', f.read_text())
+}
 
 
 def test_env_example_lists_every_variable_the_config_reads():

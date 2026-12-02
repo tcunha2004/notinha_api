@@ -6,12 +6,11 @@
 import dataclasses
 import logging
 
-import psycopg
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from api.config.config import DATABASE_URL
+from common.db import connect
+from common.names import brand_key
 from workflow.config import GROUPING_LLM as LLM
-from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.nodes.group_names.models import GroupingResponse
 from workflow.smart_list.nodes.group_names.prompts import (
     group_system_prompt,
@@ -55,7 +54,9 @@ def node_group_names(state: GraphState) -> dict:
     when the LLM fails or skips a name, it stays its own item for this run and nothing is saved (retried next run)."""
     user_id = state["user_id"]
     lines = state["lines"]  # type: ignore[typeddict-item]
-    with psycopg.connect(DATABASE_URL) as conn:
+    # The LLM call sits between two short checkouts: a pooled connection (and an open transaction)
+    # must not wait on the network.
+    with connect() as conn:
         known = {
             name_key: (item_key, item_name)
             for name_key, item_key, item_name in conn.execute(
@@ -63,28 +64,32 @@ def node_group_names(state: GraphState) -> dict:
                 (user_id,),
             )
         }
-        new = {
-            l.key: l.name for l in lines if l.key not in known
-        }  # oldest first: the latest spelling wins
-        chosen: dict[str, str] = {}
-        if new:
-            try:
-                chosen = group(
-                    list(new.values()), sorted({name for _, name in known.values()})
-                )
-            except Exception:
-                log.exception("Grouping names failed for %s", user_id)
-        for name_key, name in new.items():
-            if not (item := chosen.get(name, "").strip()):
-                continue
-            item_key = brand_key(item)
-            item_name = next((n for k, n in known.values() if k == item_key), item)
-            conn.execute(
+    new = {
+        l.key: l.name for l in lines if l.key not in known
+    }  # oldest first: the latest spelling wins
+    chosen: dict[str, str] = {}
+    if new:
+        try:
+            chosen = group(
+                list(new.values()), sorted({name for _, name in known.values()})
+            )
+        except Exception:
+            log.exception("Grouping names failed for %s", user_id)
+    saved = []
+    for name_key, name in new.items():
+        if not (item := chosen.get(name, "").strip()):
+            continue
+        item_key = brand_key(item)
+        item_name = next((n for k, n in known.values() if k == item_key), item)
+        saved.append((user_id, name_key, item_key, item_name))
+        known[name_key] = (item_key, item_name)
+    if saved:
+        with connect() as conn:
+            conn.cursor().executemany(
                 """INSERT INTO smart_list_names (user_id, name_key, item_key, item_name)
                    VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                (user_id, name_key, item_key, item_name),
+                saved,
             )
-            known[name_key] = (item_key, item_name)
     mapped = [(l, known.get(l.key, (l.key, l.name))) for l in lines]
     return {
         "lines": [

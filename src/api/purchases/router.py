@@ -4,11 +4,11 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import RedirectResponse
-from psycopg.rows import dict_row
 
 from api.auth.auth import current_user_id
-from api.config.config import DATABASE_URL, S3_BUCKET_NAME
 from api.purchases.schemas import ItemIn, PurchaseIn
+from common.db import connect
+from common.settings import S3_BUCKET_NAME
 from workflow.extraction.nodes.save.node import s3, upsert_product
 
 router = APIRouter(prefix="/purchases", tags=["purchases"])
@@ -81,7 +81,7 @@ _PRODUCT_FIELDS = ("id", "name", "brand", "brand_logo", "package_size", "package
 
 def load_purchases(user_id: str, purchase_id: UUID | None = None) -> list[dict]:
     """The user's purchases (newest first) with store and items, shaped like the frontend's Purchase."""
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:  # type: ignore
+    with connect(dict_rows=True) as conn:
         args = (user_id, purchase_id, purchase_id)
         rows = conn.execute(_PURCHASES_SQL, args).fetchall()
         items = conn.execute(_ITEMS_SQL, args).fetchall()
@@ -127,7 +127,7 @@ def get_purchase(purchase_id: UUID, user_id: User):
 @router.get("/{purchase_id}/photo")
 def get_photo(purchase_id: UUID, user_id: User):
     """Redirects to a short-lived S3 link, so the bucket stays private."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         row = conn.execute(
             "SELECT s3_object_key FROM purchases WHERE id = %s AND user_id = %s",
             (purchase_id, user_id),
@@ -143,7 +143,7 @@ def get_photo(purchase_id: UUID, user_id: User):
 @router.patch("/{purchase_id}")
 def update_purchase(purchase_id: UUID, body: PurchaseIn, user_id: User):
     """Saves the corrected total and re-checks it against the items. Returns the updated purchase."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         updated = conn.execute(
             "UPDATE purchases SET total_amount = %s WHERE id = %s AND user_id = %s",
             (round(body.total_amount, 2), purchase_id, user_id),
@@ -174,7 +174,7 @@ def _product_id(conn: psycopg.Connection, body: ItemIn) -> UUID | None:
 def update_item(purchase_id: UUID, item_id: UUID, body: ItemIn, user_id: User):
     """Saves the correction (numbers, category and linked product) and re-checks the purchase total.
     Returns the updated purchase. raw_description, what the receipt says, is never touched."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         updated = conn.execute(
             """UPDATE purchase_items i
                SET product_id = %s, category = %s, quantity = %s, unit = %s, unit_price = %s,
@@ -202,7 +202,7 @@ def add_item(purchase_id: UUID, body: ItemIn, user_id: User):
     Needs a product: without one, nothing would name the item."""
     if not (body.product_id or body.new_product):
         raise HTTPException(status_code=422, detail="Choose a product")
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         inserted = conn.execute(
             """INSERT INTO purchase_items
                    (purchase_id, product_id, category, quantity, unit, unit_price, discount,
@@ -225,7 +225,7 @@ def add_item(purchase_id: UUID, body: ItemIn, user_id: User):
 @router.delete("/{purchase_id}/items/{item_id}")
 def delete_item(purchase_id: UUID, item_id: UUID, user_id: User):
     """Removes a line (e.g. read twice) and re-checks the total. Returns the updated purchase."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         deleted = conn.execute(
             """DELETE FROM purchase_items i USING purchases p
                WHERE i.id = %s AND i.purchase_id = p.id AND p.id = %s AND p.user_id = %s""",
@@ -240,7 +240,7 @@ def delete_item(purchase_id: UUID, item_id: UUID, user_id: User):
 @router.delete("/{purchase_id}", status_code=204)
 def delete_purchase(purchase_id: UUID, user_id: User):
     """Deletes the purchase, its items (ON DELETE CASCADE) and the receipt photo."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         row = conn.execute(
             "DELETE FROM purchases WHERE id = %s AND user_id = %s RETURNING s3_object_key",
             (purchase_id, user_id),

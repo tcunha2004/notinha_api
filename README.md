@@ -23,6 +23,11 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
    | `REDIS_URL`        | no       | `redis://localhost:6379/0`                           |
    | `COOKIE_SECURE`    | no       | `true` (set `false` for local http only)             |
    | `TAVILY_API_KEY`   | no       | unset = skip the store logo search                   |
+   | `LOG_LEVEL`        | no       | `INFO` (`DEBUG`, `WARNING`, `ERROR`; anything else fails on start) |
+   | `DB_POOL_MAX_SIZE` | no       | `10` (see [Database connections](#database-connections)) |
+   | `SMART_LIST_WORKERS` | no     | `5` (daily run only, see below)                    |
+
+   `AWS_REGION` is also where the Bedrock models are called (they must be available there).
 
    Local development runs over http, so put `COOKIE_SECURE=false` in your `.env` (`.env.example` already
    does). Leave it unset in production (HTTPS).
@@ -77,12 +82,32 @@ CI (`.github/workflows/ci.yml`) runs ruff and pytest against a Postgres 17 servi
 
 When Redis is unreachable, routes that need it answer 503 `{"detail": "Unavailable service"}`.
 
+## Database connections
+
+The API and the Lambda keep one pool of Postgres connections per process (`psycopg_pool`, opened on first
+use, closed when the API shuts down), instead of a new connection per operation. `DB_POOL_MAX_SIZE` caps it
+(default 10): size it under the connection limit of your database plan, across every API process and
+Lambda that runs at once. A request waits at most 10 s for a connection: with the pool exhausted, or Postgres down, it answers 503
+(and logs why). Long background jobs never hold a connection while they wait on the network.
+
+`DATABASE_URL` can be a **pooled** (transaction-mode) Supabase/Neon string: the pool turns off server-side
+prepared statements (`prepare_threshold=None`), which don't work behind such poolers. Only the migration
+runner needs the **direct** connection (see [Database migrations](#database-migrations)): it holds a
+session-level advisory lock.
+
+## Logs
+
+Both processes log to stderr at `LOG_LEVEL` (default `INFO`); unhandled errors and the 503s (database or
+Redis down) are logged with their traceback. There is no error-tracking service; Sentry would be the next
+step if the logs stop being enough.
+
 ## Lista Inteligente (cron diário)
 
 Once a day, `workflow/smart_list` rewrites each user's list of what they probably need to buy.
 The list is also rewritten after every receipt (in the background, only for that user).
 
-Run it by hand (uses `DATABASE_URL` from `.env`):
+Users are processed `SMART_LIST_WORKERS` at a time (a user failing is logged and doesn't stop the others;
+the exit code and the Lambda result count the failures). Run it by hand (uses `DATABASE_URL` from `.env`):
 
 ```bash
 PYTHONPATH=src uv run python -m workflow.smart_list
@@ -97,13 +122,15 @@ with `PYTHONPATH=src uv run python -m api.migrate`.
 
 Environment variables of the function:
 
-| Key                | Value                                                       |
-| ------------------ | ----------------------------------------------------------- |
-| `DATABASE_URL`     | the **pooled** Supabase/Neon connection string              |
-| `GOOGLE_CLIENT_ID` | same as `.env` (`api/config/config.py` requires it on load) |
-| `S3_BUCKET_NAME`   | same as `.env` (idem)                                       |
+| Key                    | Value                                                                  |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `DATABASE_URL`         | the **pooled** Supabase/Neon connection string                         |
+| `SMART_LIST_WORKERS`   | optional, users processed at once (default `5`, capped by the pool)    |
+| `DB_POOL_MAX_SIZE`     | optional, see [Database connections](#database-connections) (default `10`) |
+| `LOG_LEVEL`            | optional (default `INFO`)                                              |
 
-`AWS_REGION` is set by Lambda itself.
+`AWS_REGION` is set by Lambda itself and is the region of the Bedrock calls. The function doesn't need
+`GOOGLE_CLIENT_ID` or `S3_BUCKET_NAME`.
 
 1. Create the image repository and push (`<account>` and `<region>` are yours):
 

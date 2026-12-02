@@ -3,9 +3,9 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from uuid import UUID
 
 import httpx
-import psycopg
 
-from api.config.config import DATABASE_URL, TAVILY_API_KEY
+from common.db import connect
+from common.settings import TAVILY_API_KEY
 from workflow.extraction.nodes.extract.models import Item, ItemCategory
 from workflow.extraction.state import GraphState
 
@@ -77,7 +77,7 @@ def search_all(codes: dict[str, str]) -> dict[str, list[dict]]:
 
 def cached_products(keys: list[str]) -> dict[str, tuple[UUID, str | None]]:
     """{gtin: (product_id, category)} for the keys the gtins cache knows."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         rows = conn.execute(
             "SELECT gtin, product_id, category::text FROM gtins WHERE gtin = ANY(%s)",
             (keys,),

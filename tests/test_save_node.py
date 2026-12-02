@@ -12,7 +12,7 @@ from api.auth.auth import (  # bound before conftest's in-memory patch
     load_user,
     upsert_user,
 )
-from api.config.config import DATABASE_URL
+from common.db import DATABASE_URL
 from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
     Item,

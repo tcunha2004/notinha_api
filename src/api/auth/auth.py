@@ -2,7 +2,6 @@ import secrets
 from collections.abc import Mapping
 from typing import Annotated, Any
 
-import psycopg
 import redis
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from google.auth.transport import requests
@@ -10,7 +9,8 @@ from google.oauth2 import id_token
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
-from api.config.config import COOKIE_SECURE, DATABASE_URL, GOOGLE_CLIENT_ID, REDIS_URL
+from api.config.config import COOKIE_SECURE, GOOGLE_CLIENT_ID, REDIS_URL
+from common.db import connect
 
 SESSION_COOKIE = "session"
 SESSION_TTL = 604800  # 7 days, no sliding renewal
@@ -25,7 +25,7 @@ def get_redis() -> redis.Redis:
 def upsert_user(claims: Mapping[str, Any]) -> str:
     """Create the user on the first login, refresh their Google profile on the next ones.
     Returns our own users.id, which is what the session and every other table use."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         row = conn.execute(
             """INSERT INTO users (google_sub, email, name, picture) VALUES (%s, %s, %s, %s)
                ON CONFLICT (google_sub) DO UPDATE SET
@@ -43,7 +43,7 @@ def upsert_user(claims: Mapping[str, Any]) -> str:
 
 def load_user(user_id: str) -> dict | None:
     with (
-        psycopg.connect(DATABASE_URL) as conn,
+        connect() as conn,
         conn.cursor(row_factory=dict_row) as cur,
     ):
         return cur.execute(

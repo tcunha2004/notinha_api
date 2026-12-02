@@ -118,7 +118,7 @@ def test_node_never_blocks_on_failure_or_missing_cnpj(monkeypatch):
         def fetchone(self):
             return None
 
-    monkeypatch.setattr(logo_node.psycopg, "connect", lambda *a, **kw: NoLogoYet())
+    monkeypatch.setattr(logo_node, "connect", lambda *a, **kw: NoLogoYet())
     monkeypatch.setattr(
         logo_node.httpx,
         "get",

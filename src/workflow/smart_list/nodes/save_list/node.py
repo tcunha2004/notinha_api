@@ -1,7 +1,6 @@
-import psycopg
 from psycopg.types.json import Jsonb
 
-from api.config.config import DATABASE_URL
+from common.db import connect
 from workflow.smart_list.state import GraphState
 
 
@@ -9,7 +8,7 @@ def node_save_list(state: GraphState) -> dict:
     """Rewrites the user's list and flags the checks that no receipt followed ("Falta a nota")."""
     user_id, items = state["user_id"], state["items"]  # type: ignore[typeddict-item]
     # One transaction: the app sees yesterday's list or today's, never half of one.
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connect() as conn:
         conn.execute(
             "DELETE FROM smart_list_items WHERE user_id = %s AND key <> ALL(%s::text[])",
             (user_id, [i.key for i in items]),

@@ -3,8 +3,8 @@ Runs after the upload response; a failure only logs (the next receipt or the dai
 
 import logging
 
-from workflow.smart_list.__main__ import brasilia_today
 from workflow.smart_list.graph import Graph
+from workflow.smart_list.run import brasilia_today
 
 log = logging.getLogger(__name__)
 

@@ -1,9 +1,7 @@
-import psycopg
 from fastapi import APIRouter
-from psycopg.rows import dict_row
 
-from api.config.config import DATABASE_URL
 from api.purchases.router import User
+from common.db import connect
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -13,7 +11,7 @@ def list_products(user_id: User):
     """Every product, for the edit sheet's picker. Products are shared by all users' items.
     The picker filters on the device, so this returns the whole catalog."""
     # ponytail: whole catalog per call; add `?q=` + LIMIT when it reaches tens of thousands.
-    with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:  # type: ignore
+    with connect(dict_rows=True) as conn:
         return conn.execute(
             """SELECT p.id, p.name, b.name AS brand, b.logo AS brand_logo,
                       p.package_size::float8 AS package_size, p.package_unit
