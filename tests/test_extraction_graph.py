@@ -1,6 +1,8 @@
+import io
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 from workflow.extraction import graph as graph_module
 from workflow.extraction.graph import Graph
@@ -14,6 +16,10 @@ from workflow.extraction.nodes.extract.models import (
 )
 from workflow.extraction.nodes.extract.prompts import extract_system_prompt
 from workflow.extraction.state import GraphState, MediaType, SaveStatus
+
+_buf = io.BytesIO()
+Image.new("RGB", (4, 4)).save(_buf, "JPEG")
+TINY_JPEG = _buf.getvalue()
 
 FULL = ExtractionOutput(store=Store(name="Mercado", id="1", address="Rua A"))
 PARTIAL = ExtractionOutput(store=Store(name="Mercado"))
@@ -58,7 +64,7 @@ def run(monkeypatch, *responses):
     state: GraphState = {
         "uuid": uuid4(),
         "user_id": "u1",
-        "image": b"img",
+        "image": TINY_JPEG,
         "media_type": MediaType.JPG,
     }
     return Graph().compiler.invoke(state), llm

@@ -15,7 +15,8 @@ from workflow.extraction.nodes.extract.prompts import (
 from workflow.extraction.state import GraphState, SaveStatus
 
 MAX_EXTRACTION_TRIES = 2
-MAX_LLM_IMAGE_SIZE = 5 * 1024 * 1024  # Bedrock's limit per image
+MAX_LLM_IMAGE_BYTES = 3_750_000  # Bedrock's limit per image is 3.75 MB (and 8000 px)
+MAX_LLM_IMAGE_SIDE = 1568  # Claude downscales anything bigger than this anyway
 
 
 class UnreadableInvoice(Exception):
@@ -26,22 +27,31 @@ class InvalidInvoice(Exception):
     """The image is not a valid invoice from a supermarket/pharmacy"""
 
 
-def _fit_for_llm(image: bytes, media_type: str) -> tuple[bytes, str]:
-    """Bedrock rejects images over 5 MB: re-encode as JPEG, shrinking until it fits.
-    The original (full size) is still what gets saved to S3."""
-    if len(image) <= MAX_LLM_IMAGE_SIZE:
-        return image, media_type
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(image))).convert("RGB")
-    while True:
-        buf = io.BytesIO()
-        img.save(buf, "JPEG", quality=85)
-        if buf.tell() <= MAX_LLM_IMAGE_SIZE:
-            return buf.getvalue(), "image/jpeg"
-        img = img.resize((img.width * 3 // 4, img.height * 3 // 4))
+def _fit_for_llm(image: bytes) -> tuple[bytes, str]:
+    """Bedrock rejects images over 3.75 MB or 8000 px, and phone photos often are.
+    Always send a JPEG of at most 1568 px on the long edge (Claude downscales to that
+    anyway). The original (full size) is still what gets saved to S3."""
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(image)))
+    except (OSError, Image.DecompressionBombError) as e:  # corrupt, truncated, huge
+        raise UnreadableInvoice("The image file could not be read") from e
+    if img.mode.startswith("I"):  # 16-bit gray: convert("RGB") would clip to white
+        img = img.point(lambda v: v / 256).convert("L")
+    if img.has_transparency_data:  # JPEG has no alpha: flatten onto white, not black
+        rgba = img.convert("RGBA")
+        img = Image.new("RGB", rgba.size, "white")
+        img.paste(rgba, mask=rgba.getchannel("A"))
+    img = img.convert("RGB")
+    img.thumbnail((MAX_LLM_IMAGE_SIDE, MAX_LLM_IMAGE_SIDE), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=85)
+    # ponytail: no byte loop, 1568x1568 q85 of pure noise is ~1.8 MB (tested); add one
+    # if the side limit is ever raised.
+    return buf.getvalue(), "image/jpeg"
 
 
 def node_extract_data(state: GraphState) -> Command[Literal["extract", "lookup"]]:
-    image, media_type = _fit_for_llm(state["image"], state["media_type"])
+    image, media_type = _fit_for_llm(state["image"])
     response: ExtractionResponse = LLM.with_structured_output(  # type: ignore
         ExtractionResponse
     ).invoke(
