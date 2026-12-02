@@ -48,6 +48,9 @@ CREATE TABLE purchases (
 );
 CREATE INDEX ON purchases (user_id);
 CREATE INDEX ON purchases (store_id);
+-- One purchase per receipt: the same user can't save the same store at the same date/time twice, even
+-- when two uploads race. A NULL store or date (partial "needs_review" extraction) never conflicts.
+CREATE UNIQUE INDEX purchases_receipt_idx ON purchases (user_id, store_id, purchased_at);
 
 -- One row per brand, shared by every user. Its logo is searched in the background after an upload.
 CREATE TABLE brands (
@@ -153,4 +156,5 @@ INSERT INTO schema_version (version) VALUES
     ('0001_baseline'),
     ('0002_smart_list'),
     ('0003_gtin_cache'),
-    ('0004_smart_list_v2');
+    ('0004_smart_list_v2'),
+    ('0005_purchases_unique_receipt');

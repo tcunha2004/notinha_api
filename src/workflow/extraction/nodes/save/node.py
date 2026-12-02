@@ -145,17 +145,6 @@ def node_save(state: GraphState) -> dict:
 
     # One transaction: commits at the end of the block, rolls back on any exception.
     with psycopg.connect(DATABASE_URL) as conn:
-        # Duplicate error if the same receipt
-        if store and store.id and purchase and purchase.purchased_at:
-            existing = conn.execute(
-                """SELECT p.id FROM purchases p JOIN stores s ON s.id = p.store_id
-                   WHERE p.user_id = %s AND s.cnpj = %s AND p.purchased_at = %s
-                   LIMIT 1""",
-                (state["user_id"], store.id, purchase.purchased_at),
-            ).fetchone()
-            if existing:
-                raise DuplicatePurchase(existing[0])
-
         store_id = None
         if store and store.id:  # no CNPJ = can't identify the store, leave it null
             row = conn.execute(
@@ -169,10 +158,16 @@ def node_save(state: GraphState) -> dict:
             ).fetchone()
             store_id = row[0]  # type: ignore[index]
 
-        conn.execute(
+        # The unique index purchases_receipt_idx (user, store, date/time) is what refuses a repeated
+        # receipt, even when two uploads race (the store upsert above already makes the second one
+        # wait for the first to commit; the index is the guarantee). ON CONFLICT keeps the
+        # transaction usable (no rollback needed to read).
+        inserted = conn.execute(
             """INSERT INTO purchases (id, user_id, store_id, purchased_at, total_amount,
                                       payment_method, s3_object_key, status)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (user_id, store_id, purchased_at) DO NOTHING
+               RETURNING id""",
             (
                 purchase_id,
                 state["user_id"],
@@ -183,7 +178,15 @@ def node_save(state: GraphState) -> dict:
                 key,
                 state["save_status"],  # type: ignore[typeddict-item]
             ),
-        )
+        ).fetchone()
+        if not inserted:
+            # Raising rolls back the store upsert too, and S3 (below) is never reached.
+            (existing,) = conn.execute(
+                """SELECT id FROM purchases
+                   WHERE user_id = %s AND store_id = %s AND purchased_at = %s""",
+                (state["user_id"], store_id, purchase and purchase.purchased_at),
+            ).fetchone()  # type: ignore[misc]
+            raise DuplicatePurchase(existing)
         # One by one (not executemany): each line can find the product of the lines saved before it.
         for i in cast(
             list[Item], data.items
