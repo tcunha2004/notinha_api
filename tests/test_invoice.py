@@ -51,9 +51,7 @@ def pipeline(monkeypatch, scheduled):
     def fake(name, then=None):
         def node(state):
             ran.append(name)
-            if then:
-                then(state)
-            return {}
+            return (then(state) if then else None) or {}
 
         return node
 
@@ -383,6 +381,19 @@ def test_a_reread_hands_the_purchase_to_replace_to_the_graph(logged_in, pipeline
     pipeline(extract=seen.update)
     assert post_replacing(logged_in, MINE).status_code == 202
     assert seen["replace_purchase_id"] == MINE
+
+
+def test_a_reread_job_reports_the_id_the_purchase_kept(logged_in, pipeline, owns):
+    pipeline(save=lambda s: {"purchase_id": MINE})
+    job_id = post_replacing(logged_in, MINE).json()["job_id"]
+    assert status_of(logged_in, job_id).json()["purchase_id"] == str(MINE)
+
+
+def test_a_plain_upload_job_reports_the_upload_id(logged_in, pipeline):
+    seen = {}
+    pipeline(extract=seen.update)
+    job_id = post(logged_in).json()["job_id"]
+    assert status_of(logged_in, job_id).json()["purchase_id"] == str(seen["uuid"])
 
 
 def test_an_upload_without_the_field_replaces_nothing(logged_in, pipeline):
