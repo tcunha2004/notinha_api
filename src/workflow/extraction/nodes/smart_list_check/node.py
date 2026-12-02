@@ -43,8 +43,14 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
     if not hits:
         return
     keys = list(set(hits.values()))
-    conn.execute("UPDATE purchase_items SET smart_list_hit = true WHERE id = ANY(%s)", (list(hits),))
-    conn.execute("DELETE FROM smart_list_items WHERE user_id = %s AND key = ANY(%s)", (user_id, keys))
+    conn.execute(
+        "UPDATE purchase_items SET smart_list_hit = true WHERE id = ANY(%s)",
+        (list(hits),),
+    )
+    conn.execute(
+        "DELETE FROM smart_list_items WHERE user_id = %s AND key = ANY(%s)",
+        (user_id, keys),
+    )
     # The receipt has the real date and quantity: it replaces the checks made around that purchase.
     conn.execute(
         f"DELETE FROM smart_list_checks WHERE user_id = %s AND key = ANY(%s) AND {_NEARBY}",

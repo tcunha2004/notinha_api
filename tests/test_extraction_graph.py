@@ -47,8 +47,13 @@ def run(monkeypatch, *responses):
     monkeypatch.setattr(graph_module, "node_store_logo", record("store_logo"))
     monkeypatch.setattr(graph_module, "node_save", record("save"))
     monkeypatch.setattr(
-        graph_module, "node_smart_list_check",
-        lambda state: llm.order.append("smart_list_check") or llm.checks.append(state["uuid"]) or {},
+        graph_module,
+        "node_smart_list_check",
+        lambda state: (
+            llm.order.append("smart_list_check")
+            or llm.checks.append(state["uuid"])
+            or {}
+        ),
     )
     state: GraphState = {
         "uuid": uuid4(),
@@ -110,7 +115,13 @@ def test_smart_list_check_runs_after_save(monkeypatch):
 def test_extraction_schema_only_transcribes():
     defs = ExtractionResponse.model_json_schema()["$defs"]
     assert set(defs["TranscribedItem"]["properties"]) == {
-        "code", "raw_description", "quantity", "unit", "unit_price", "discount", "total_amount",
+        "code",
+        "raw_description",
+        "quantity",
+        "unit",
+        "unit_price",
+        "discount",
+        "total_amount",
     }
     assert "Item" not in defs and "Product" not in defs and "ItemCategory" not in defs
 
@@ -127,9 +138,19 @@ def test_extract_prompt_has_no_interpretation():
 
 def test_nodes_run_in_order(monkeypatch):
     _, llm = run(monkeypatch, ExtractionResponse(data=FULL))
-    assert llm.order == ["lookup", "interpret", "store_logo", "save", "smart_list_check"]
+    assert llm.order == [
+        "lookup",
+        "interpret",
+        "store_logo",
+        "save",
+        "smart_list_check",
+    ]
 
 
 def test_retry_goes_back_to_extract_before_lookup(monkeypatch):
-    _, llm = run(monkeypatch, ExtractionResponse(missing=True, data=PARTIAL), ExtractionResponse(data=FULL))
+    _, llm = run(
+        monkeypatch,
+        ExtractionResponse(missing=True, data=PARTIAL),
+        ExtractionResponse(data=FULL),
+    )
     assert (llm.calls, llm.order[0]) == (2, "lookup")

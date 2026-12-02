@@ -5,13 +5,15 @@ from uuid import UUID
 import httpx
 import psycopg
 
+from api.config.config import DATABASE_URL, TAVILY_API_KEY
 from workflow.extraction.nodes.extract.models import Item, ItemCategory
 from workflow.extraction.state import GraphState
-from api.config.config import DATABASE_URL, TAVILY_API_KEY
 
 log = logging.getLogger(__name__)
 
-SEARCH_BUDGET = 10  # seconds for all the searches of a receipt together: the user is waiting
+SEARCH_BUDGET = (
+    10  # seconds for all the searches of a receipt together: the user is waiting
+)
 
 
 def gtin_key(code: str | None) -> str | None:
@@ -21,7 +23,9 @@ def gtin_key(code: str | None) -> str | None:
         return None
     # GS1 check digit: a code misread from the photo doesn't pass.
     digits = [int(c) for c in code]
-    total = sum(d * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(digits[:-1])))
+    total = sum(
+        d * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(digits[:-1]))
+    )
     if (10 - total % 10) % 10 != digits[-1]:
         return None
     # Prefix 2 is restricted circulation: the store's own code (e.g. scale labels), meaningless elsewhere.
@@ -57,11 +61,17 @@ def _search_or_nothing(code: str) -> list[dict]:
 def search_all(codes: dict[str, str]) -> dict[str, list[dict]]:
     """{key: results} for each {key: code}, in parallel. What isn't back within SEARCH_BUDGET is []."""
     pool = ThreadPoolExecutor(max_workers=16)
-    futures = {key: pool.submit(_search_or_nothing, code) for key, code in codes.items()}
+    futures = {
+        key: pool.submit(_search_or_nothing, code) for key, code in codes.items()
+    }
     done, late = wait(futures.values(), timeout=SEARCH_BUDGET)
-    pool.shutdown(wait=False, cancel_futures=True)  # running requests end by their own timeout
+    pool.shutdown(
+        wait=False, cancel_futures=True
+    )  # running requests end by their own timeout
     if late:
-        log.warning("%d barcode searches did not finish in %ss", len(late), SEARCH_BUDGET)
+        log.warning(
+            "%d barcode searches did not finish in %ss", len(late), SEARCH_BUDGET
+        )
     return {key: f.result() if f in done else [] for key, f in futures.items()}
 
 
@@ -69,7 +79,8 @@ def cached_products(keys: list[str]) -> dict[str, tuple[UUID, str | None]]:
     """{gtin: (product_id, category)} for the keys the gtins cache knows."""
     with psycopg.connect(DATABASE_URL) as conn:
         rows = conn.execute(
-            "SELECT gtin, product_id, category::text FROM gtins WHERE gtin = ANY(%s)", (keys,)
+            "SELECT gtin, product_id, category::text FROM gtins WHERE gtin = ANY(%s)",
+            (keys,),
         ).fetchall()
     return {gtin: (product_id, category) for gtin, product_id, category in rows}
 
@@ -91,5 +102,7 @@ def node_lookup(state: GraphState) -> dict:
             item.category = ItemCategory(category) if category else None
 
     misses = sorted(printed.keys() - hits.keys())
-    results = search_all({k: printed[k] for k in misses}) if TAVILY_API_KEY and misses else {}
+    results = (
+        search_all({k: printed[k] for k in misses}) if TAVILY_API_KEY and misses else {}
+    )
     return {"data": resolved, "search_results": results}

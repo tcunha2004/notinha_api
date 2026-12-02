@@ -6,7 +6,9 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from workflow.extraction.nodes.extract.models import ItemCategory
 
 # Stripped before the length check, so "   " is rejected instead of saved as "".
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Text = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
 
 
 class NewProductIn(BaseModel):

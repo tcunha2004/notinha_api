@@ -2,10 +2,6 @@ import asyncio
 from typing import Annotated
 from uuid import uuid4
 
-from workflow.extraction.graph import Graph
-from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
-from workflow.extraction.nodes.save.node import DuplicatePurchase
-from workflow.extraction.state import MediaType
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -18,6 +14,10 @@ from fastapi import (
 from api.auth.auth import current_user_id
 from api.background.brand_logo import fill_brand_logos
 from api.background.smart_list import refresh_smart_list
+from workflow.extraction.graph import Graph
+from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
+from workflow.extraction.nodes.save.node import DuplicatePurchase
+from workflow.extraction.state import MediaType
 
 router = APIRouter(prefix="/invoice", tags=["invoice"])
 

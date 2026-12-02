@@ -83,5 +83,7 @@ def test_node_never_blocks_on_failure_or_missing_cnpj(monkeypatch):
 
 
 def test_search_with_null_images_finds_nothing(monkeypatch):
-    monkeypatch.setattr(logo_node.httpx, "post", lambda *a, **kw: FakeResponse(200, {"images": None}))
+    monkeypatch.setattr(
+        logo_node.httpx, "post", lambda *a, **kw: FakeResponse(200, {"images": None})
+    )
     assert logo_node.search_logo("Pilão marca logo") is None

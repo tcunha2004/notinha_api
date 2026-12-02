@@ -4,12 +4,13 @@ from typing import Annotated, Any
 
 import psycopg
 import redis
-from api.config.config import COOKIE_SECURE, DATABASE_URL, GOOGLE_CLIENT_ID, REDIS_URL
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
 from google.auth.transport import requests
 from google.oauth2 import id_token
 from psycopg.rows import dict_row
 from pydantic import BaseModel
+
+from api.config.config import COOKIE_SECURE, DATABASE_URL, GOOGLE_CLIENT_ID, REDIS_URL
 
 SESSION_COOKIE = "session"
 SESSION_TTL = 604800  # 7 days, no sliding renewal

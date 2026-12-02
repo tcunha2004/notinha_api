@@ -13,7 +13,10 @@ from api.config.config import DATABASE_URL
 from workflow.config import GROUPING_LLM as LLM
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.nodes.group_names.models import GroupingResponse
-from workflow.smart_list.nodes.group_names.prompts import group_system_prompt, group_user_prompt
+from workflow.smart_list.nodes.group_names.prompts import (
+    group_system_prompt,
+    group_user_prompt,
+)
 from workflow.smart_list.state import GraphState
 
 log = logging.getLogger(__name__)
@@ -30,11 +33,16 @@ def group(names: list[str], items: list[str]) -> dict[str, str]:
         + "\n</new_names>"
     )
     response = LLM.with_structured_output(GroupingResponse).invoke(
-        [SystemMessage(content=group_system_prompt), HumanMessage(content=group_user_prompt + rendered)]
+        [
+            SystemMessage(content=group_system_prompt),
+            HumanMessage(content=group_user_prompt + rendered),
+        ]
     )
     if response is None:
         return {}
-    asked = {brand_key(n): n for n in names}  # the echoed name may differ in case or spacing
+    asked = {
+        brand_key(n): n for n in names
+    }  # the echoed name may differ in case or spacing
     return {
         asked[brand_key(g.name)]: g.item.strip()
         for g in response.groups  # type: ignore[union-attr]
@@ -51,14 +59,19 @@ def node_group_names(state: GraphState) -> dict:
         known = {
             name_key: (item_key, item_name)
             for name_key, item_key, item_name in conn.execute(
-                "SELECT name_key, item_key, item_name FROM smart_list_names WHERE user_id = %s", (user_id,)
+                "SELECT name_key, item_key, item_name FROM smart_list_names WHERE user_id = %s",
+                (user_id,),
             )
         }
-        new = {l.key: l.name for l in lines if l.key not in known}  # oldest first: the latest spelling wins
+        new = {
+            l.key: l.name for l in lines if l.key not in known
+        }  # oldest first: the latest spelling wins
         chosen: dict[str, str] = {}
         if new:
             try:
-                chosen = group(list(new.values()), sorted({name for _, name in known.values()}))
+                chosen = group(
+                    list(new.values()), sorted({name for _, name in known.values()})
+                )
             except Exception:
                 log.exception("Grouping names failed for %s", user_id)
         for name_key, name in new.items():
@@ -73,4 +86,8 @@ def node_group_names(state: GraphState) -> dict:
             )
             known[name_key] = (item_key, item_name)
     mapped = [(l, known.get(l.key, (l.key, l.name))) for l in lines]
-    return {"lines": [dataclasses.replace(l, key=key, name=name) for l, (key, name) in mapped]}
+    return {
+        "lines": [
+            dataclasses.replace(l, key=key, name=name) for l, (key, name) in mapped
+        ]
+    }

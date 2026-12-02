@@ -19,10 +19,10 @@ CREATE TABLE stores (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Same values as PaymentMethod in src/agent/extraction/nodes/extract/models.py
+-- Same values as PaymentMethod in src/workflow/extraction/nodes/extract/models.py
 CREATE TYPE payment_method AS ENUM ('DÉBITO', 'CRÉDITO', 'PIX', 'DINHEIRO');
 
--- Same values as ItemCategory in src/agent/extraction/nodes/extract/models.py
+-- Same values as ItemCategory in src/workflow/extraction/nodes/extract/models.py
 CREATE TYPE item_category AS ENUM (
     'HORTIFRUTI', 'CARNES', 'PEIXES E FRUTOS DO MAR', 'FRIOS', 'LATICÍNIOS', 'PADARIA',
     'MERCEARIA', 'MATINAIS', 'BISCOITOS E SNACKS', 'DOCES', 'CONGELADOS', 'BEBIDAS',

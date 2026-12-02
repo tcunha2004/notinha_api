@@ -6,10 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import RedirectResponse
 from psycopg.rows import dict_row
 
-from workflow.extraction.nodes.save.node import s3, upsert_product
 from api.auth.auth import current_user_id
 from api.config.config import DATABASE_URL, S3_BUCKET_NAME
 from api.purchases.schemas import ItemIn, PurchaseIn
+from workflow.extraction.nodes.save.node import s3, upsert_product
 
 router = APIRouter(prefix="/purchases", tags=["purchases"])
 
@@ -94,7 +94,9 @@ def load_purchases(user_id: str, purchase_id: UUID | None = None) -> list[dict]:
 
     purchases = []
     for row in rows:
-        cnpj, name, address, logo = (row.pop(k) for k in ("cnpj", "store_name", "address", "logo"))  # type: ignore
+        cnpj, name, address, logo = (
+            row.pop(k) for k in ("cnpj", "store_name", "address", "logo")
+        )  # type: ignore
         row["store"] = (  # type: ignore
             {"cnpj": cnpj, "name": name, "address": address, "logo": logo}
             if cnpj
@@ -138,7 +140,6 @@ def get_photo(purchase_id: UUID, user_id: User):
     return RedirectResponse(url)
 
 
-
 @router.patch("/{purchase_id}")
 def update_purchase(purchase_id: UUID, body: PurchaseIn, user_id: User):
     """Saves the corrected total and re-checks it against the items. Returns the updated purchase."""
@@ -156,10 +157,15 @@ def update_purchase(purchase_id: UUID, body: PurchaseIn, user_id: User):
 def _product_id(conn: psycopg.Connection, body: ItemIn) -> UUID | None:
     """The product to link: a new one by name ("Criar novo produto"), else the picked one."""
     if new := body.new_product:
-        return upsert_product(conn, new.name, new.brand, new.package_size, new.package_unit)
-    if body.product_id and not conn.execute(
-        "SELECT 1 FROM products WHERE id = %s", (body.product_id,)
-    ).fetchone():
+        return upsert_product(
+            conn, new.name, new.brand, new.package_size, new.package_unit
+        )
+    if (
+        body.product_id
+        and not conn.execute(
+            "SELECT 1 FROM products WHERE id = %s", (body.product_id,)
+        ).fetchone()
+    ):
         raise HTTPException(status_code=422, detail="Product not found")
     return body.product_id
 
@@ -175,7 +181,14 @@ def update_item(purchase_id: UUID, item_id: UUID, body: ItemIn, user_id: User):
                    discount = %s, total_amount = %s
                FROM purchases p
                WHERE i.id = %s AND i.purchase_id = p.id AND p.id = %s AND p.user_id = %s""",
-            (_product_id(conn, body), body.category, *body.values(), item_id, purchase_id, user_id),
+            (
+                _product_id(conn, body),
+                body.category,
+                *body.values(),
+                item_id,
+                purchase_id,
+                user_id,
+            ),
         ).rowcount
         if not updated:  # the 404 rolls back a product created above
             raise HTTPException(status_code=404, detail="Item not found")
@@ -195,7 +208,13 @@ def add_item(purchase_id: UUID, body: ItemIn, user_id: User):
                    (purchase_id, product_id, category, quantity, unit, unit_price, discount,
                     total_amount)
                SELECT id, %s, %s, %s, %s, %s, %s, %s FROM purchases WHERE id = %s AND user_id = %s""",
-            (_product_id(conn, body), body.category, *body.values(), purchase_id, user_id),
+            (
+                _product_id(conn, body),
+                body.category,
+                *body.values(),
+                purchase_id,
+                user_id,
+            ),
         ).rowcount
         if not inserted:  # the 404 rolls back a product created above
             raise HTTPException(status_code=404, detail="Purchase not found")

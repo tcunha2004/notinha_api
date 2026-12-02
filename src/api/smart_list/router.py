@@ -43,7 +43,9 @@ _HISTORY_SQL = f"""
     WHERE p.user_id = %s AND {_when("p")} >= current_date - 365"""
 
 
-def _store_totals(items: list[dict], stores: list[dict]) -> tuple[list[dict], float | None]:
+def _store_totals(
+    items: list[dict], stores: list[dict]
+) -> tuple[list[dict], float | None]:
     """The stores that price at least one item (never R$ 0 for "no price"), best first, and the savings."""
     totals = []
     for store in stores:
@@ -52,7 +54,9 @@ def _store_totals(items: list[dict], stores: list[dict]) -> tuple[list[dict], fl
             totals.append(StoreTotal(store["id"], round(sum(prices), 2), len(prices)))
     ranked, saving = rank_stores(totals)
     by_id = {s["id"]: s for s in stores}
-    return [{**by_id[t.store_id], "total": t.total, "covered": t.covered} for t in ranked], saving
+    return [
+        {**by_id[t.store_id], "total": t.total, "covered": t.covered} for t in ranked
+    ], saving
 
 
 def load_smart_list(user_id: str) -> dict:
@@ -88,7 +92,8 @@ def _require_item(conn: psycopg.Connection, item_id: UUID, user_id: str) -> None
     """404 unless the item is the user's. Locks it until commit, so two requests for the same item
     run one after the other (otherwise both would insert a check: a double purchase)."""
     if not conn.execute(
-        "SELECT 1 FROM smart_list_items WHERE id = %s AND user_id = %s FOR UPDATE", (item_id, user_id)
+        "SELECT 1 FROM smart_list_items WHERE id = %s AND user_id = %s FOR UPDATE",
+        (item_id, user_id),
     ).fetchone():
         raise HTTPException(status_code=404, detail="Item not found")
 
@@ -124,9 +129,10 @@ def uncheck_item(item_id: UUID, user_id: User):
 
 @router.post("/warning/dismiss", status_code=204)
 def dismiss_warning(user_id: User):
-    """"Não tenho a nota": the checks keep counting as purchases, the warning goes away."""
+    """ "Não tenho a nota": the checks keep counting as purchases, the warning goes away."""
     with psycopg.connect(DATABASE_URL) as conn:
         conn.execute(
-            "UPDATE smart_list_checks SET dismissed = true WHERE user_id = %s AND warned", (user_id,)
+            "UPDATE smart_list_checks SET dismissed = true WHERE user_id = %s AND warned",
+            (user_id,),
         )
     return Response(status_code=204)

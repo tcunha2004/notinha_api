@@ -11,11 +11,11 @@ from fastapi import BackgroundTasks, HTTPException, UploadFile
 from langgraph.types import Command
 from starlette.datastructures import Headers
 
+from api.invoice import router as invoice_router
 from workflow.extraction import graph as graph_module
 from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
 from workflow.extraction.nodes.save.node import DuplicatePurchase
 from workflow.extraction.state import SaveStatus
-from api.invoice import router as invoice_router
 
 
 @pytest.fixture
@@ -23,7 +23,9 @@ def scheduled(monkeypatch):
     """Stands in for the background tasks (no web, DB or LLM calls in tests) and records each run."""
     calls = []
     monkeypatch.setattr(invoice_router, "fill_brand_logos", lambda: calls.append(1))
-    monkeypatch.setattr(invoice_router, "refresh_smart_list", lambda user_id: calls.append(user_id))
+    monkeypatch.setattr(
+        invoice_router, "refresh_smart_list", lambda user_id: calls.append(user_id)
+    )
     return calls
 
 
@@ -107,8 +109,12 @@ def read_receipt(monkeypatch, *, reading_takes: float, leaves_mid_reading: bool)
 
     monkeypatch.setattr(graph_module, "node_extract_data", extract)
     monkeypatch.setattr(graph_module, "node_store_logo", lambda _s: {})
-    monkeypatch.setattr(graph_module, "node_save", lambda s: saved.append(s["uuid"]) or {})
-    monkeypatch.setattr(graph_module, "node_smart_list_check", lambda _s: {})  # no DB here
+    monkeypatch.setattr(
+        graph_module, "node_save", lambda s: saved.append(s["uuid"]) or {}
+    )
+    monkeypatch.setattr(
+        graph_module, "node_smart_list_check", lambda _s: {}
+    )  # no DB here
     monkeypatch.setattr(invoice_router, "graph", graph_module.Graph())
 
     class Request:
@@ -116,10 +122,14 @@ def read_receipt(monkeypatch, *, reading_takes: float, leaves_mid_reading: bool)
             return leaves_mid_reading and reading.is_set()
 
     image = UploadFile(
-        io.BytesIO(b"jpeg-bytes"), size=10, headers=Headers({"content-type": "image/jpeg"})
+        io.BytesIO(b"jpeg-bytes"),
+        size=10,
+        headers=Headers({"content-type": "image/jpeg"}),
     )
     try:
-        asyncio.run(invoice_router.upload_invoice(Request(), BackgroundTasks(), image, "user-1"))
+        asyncio.run(
+            invoice_router.upload_invoice(Request(), BackgroundTasks(), image, "user-1")
+        )
         status = 200
     except HTTPException as error:
         status = error.status_code
@@ -140,7 +150,9 @@ def test_user_leaving_mid_reading_saves_nothing(monkeypatch):
 
 def test_saved_purchase_schedules_brand_logos_and_smart_list(upload, scheduled):
     assert upload(lambda s: {"save_status": SaveStatus.OK}).status_code == 200
-    assert scheduled == ["user-1", 1]  # the list first: a failing logo search must not skip it  # TestClient runs background tasks after the response
+    assert (
+        scheduled == ["user-1", 1]
+    )  # the list first: a failing logo search must not skip it  # TestClient runs background tasks after the response
 
 
 @pytest.mark.parametrize(
