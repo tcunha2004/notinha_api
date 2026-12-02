@@ -76,6 +76,16 @@ def test_get_list_with_store_totals(logged):
     assert (body["saving"], body["warning"]) == (None, None)
 
 
+def test_list_says_whether_a_refresh_is_running(logged, redis_client):
+    client, user_id = logged
+    assert client.get("/smart_list").json()["refreshing"] is False
+    redis_client.set(f"smart_list_refreshing:{user_id}", 1)
+    assert client.get("/smart_list").json()["refreshing"] is True
+    redis_client.set("smart_list_refreshing:someone-else", 1)
+    redis_client.delete(f"smart_list_refreshing:{user_id}")
+    assert client.get("/smart_list").json()["refreshing"] is False
+
+
 def test_check_is_idempotent_and_uncheck_removes_it(logged):
     client, user_id = logged
     item_id, _ = add_item(user_id)

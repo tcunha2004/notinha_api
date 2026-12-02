@@ -26,6 +26,16 @@ def test_bedrock_region_comes_from_aws_region(monkeypatch):
         importlib.reload(workflow.config)
 
 
+@pytest.mark.parametrize("llm", [workflow.config.LLM, workflow.config.GROUPING_LLM])
+def test_bedrock_calls_have_timeouts_and_bounded_retries(llm):
+    config = llm.client.meta.config
+    assert (config.connect_timeout, config.read_timeout) == (5, 60)
+    assert (config.retries["mode"], config.retries["total_max_attempts"]) == (
+        "standard",
+        2,
+    )
+
+
 def test_lambda_imports_without_the_api_only_variables():
     """The Lambda has DATABASE_URL and AWS_REGION (set by Lambda itself) and nothing else."""
     env = {
