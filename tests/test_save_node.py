@@ -384,6 +384,18 @@ def test_upsert_brand_dedupes_spellings_and_keeps_the_first():
     )
 
 
+def test_a_brand_display_name_cannot_carry_decoration_for_everyone():
+    """Brands are global and the first spelling is shown to every user with that brand: combining
+    marks (strikethrough, zalgo) and compatibility forms (fullwidth) are cleaned, accents stay."""
+    plain = f"Nestlé {uuid4().hex[:8]}"
+    decorated = "".join(c + "\u0336" for c in plain)  # strikethrough on every letter
+    fullwidth = plain.replace("Nestl", "\uff2e\uff45\uff53\uff54\uff4c")
+    with psycopg.connect(DATABASE_URL) as conn:
+        a = upsert_brand(conn, decorated)
+        assert upsert_brand(conn, fullwidth) == a == upsert_brand(conn, plain)
+    assert row("SELECT name FROM brands WHERE id = %s", a) == (plain,)
+
+
 def test_upsert_brand_does_not_lock_an_existing_brand():
     """Brands are shared by many receipts, and a save holds its transaction through the S3 upload."""
     name = f"Nestlé {uuid4()}"

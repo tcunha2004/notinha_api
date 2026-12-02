@@ -24,7 +24,8 @@ def migrate(url: str, directory: Path = MIGRATIONS) -> list[str]:
         conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_ID,))
         with conn.transaction():
             # A database built from the old schema.sql has tables but no version table: it is at the
-            # baseline. The later migrations are idempotent, so hand-run upgrade scripts are harmless.
+            # baseline. The migrations up to 0005 are idempotent, so hand-run upgrade scripts are harmless
+            # (0006 is not: it moves data around, and no database ever had it applied by hand).
             legacy = conn.execute(
                 "SELECT to_regclass('schema_version') IS NULL AND to_regclass('users') IS NOT NULL"
             ).fetchone()[0]  # type: ignore

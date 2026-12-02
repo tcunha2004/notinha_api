@@ -1,4 +1,5 @@
 import mimetypes
+import unicodedata
 from typing import cast
 from uuid import UUID
 
@@ -96,6 +97,18 @@ def remembered_category(
     return row[0] if row else None
 
 
+def display_name(name: str) -> str:
+    """The spelling a brand is shown with, to every user: brand_key ignores combining marks and
+    compatibility forms, so without this the first user to type a brand could decorate it for all
+    (strikethrough, zalgo, fullwidth letters). Accents stay (é is one letter after NFKC)."""
+    clean = "".join(
+        c
+        for c in unicodedata.normalize("NFKC", name)
+        if unicodedata.category(c) != "Mn"
+    )
+    return clean or name
+
+
 def upsert_brand(conn: psycopg.Connection, name: str) -> UUID:
     """Id of the brand with this name (see brand_key), created if new.
     Keeps the first saved spelling."""
@@ -109,7 +122,7 @@ def upsert_brand(conn: psycopg.Connection, name: str) -> UUID:
         """INSERT INTO brands (name, key) VALUES (%s, %s)
            ON CONFLICT (key) DO UPDATE SET name = brands.name
            RETURNING id""",
-        (name, key),
+        (display_name(name), key),
     ).fetchone()
     return row[0]  # type: ignore[index]
 

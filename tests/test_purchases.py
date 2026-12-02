@@ -142,6 +142,10 @@ def test_products_are_private_to_their_user(saved, redis_client):
     pick = {"product_id": product["id"], "quantity": 1, "unit": "UN", "unit_price": 1}
     response = client.patch(f"/purchases/{s['uuid']}/items/{theirs['id']}", json=pick)
     assert response.status_code == 422
+    response = client.post(
+        f"/purchases/{s['uuid']}/items", json={**pick, "category": None}
+    )
+    assert response.status_code == 422  # adding a line can't borrow it either
     # The same text typed by them makes THEIR product, a different row.
     same = {"new_product": mine, "quantity": 1, "unit": "UN", "unit_price": 1}
     body = client.patch(

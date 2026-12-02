@@ -180,7 +180,8 @@ PYTHONPATH=src uv run python -m api.migrate   # applies what is pending; uses DA
 
 `0006_per_user_catalog` is the exception to "backward compatible": it gives each user their own copy of the shared
 stores and products, and the old code's `ON CONFLICT (cnpj)` no longer exists. Run it and deploy the new API
-and Lambda image together.
+and Lambda image together. Apply it with the runner (one transaction), never by feeding the file to `psql -f`
+without `-1`: its temp tables live until commit.
 
 ### Adding a migration
 
