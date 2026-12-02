@@ -1,6 +1,5 @@
 import threading
 import time
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -9,6 +8,7 @@ from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
     Item,
     ItemCategory,
+    Product,
     TranscribedItem,
 )
 from workflow.extraction.nodes.lookup import node as lookup_node
@@ -74,21 +74,24 @@ def test_lines_become_items(monkeypatch):
     )
 
 
-def test_cache_hit_links_product_and_skips_search(monkeypatch):
-    pid = uuid4()
+def test_cache_hit_fills_the_product_and_skips_search(monkeypatch):
+    papel = Product(
+        name="Papel higiênico", brand="Sublime", package_size=12, package_unit="un"
+    )
     result, searched = run(
-        monkeypatch, [SUBLIME], cache={"07896061900167": (pid, "HIGIENE PESSOAL")}
+        monkeypatch, [SUBLIME], cache={"07896061900167": (papel, "HIGIENE PESSOAL")}
     )
     [item] = result["data"].items
-    assert (item.product_id, item.category) == (pid, ItemCategory.HIGIENE)
+    assert (item.product, item.category) == (papel, ItemCategory.HIGIENE)
+    assert not item.used_search  # a cache hit never writes the cache again
     assert searched == [] and result["search_results"] == {}
 
 
 def test_cached_category_can_be_null(monkeypatch):
-    pid = uuid4()
-    result, _ = run(monkeypatch, [SUBLIME], cache={"07896061900167": (pid, None)})
-    assert (result["data"].items[0].product_id, result["data"].items[0].category) == (
-        pid,
+    papel = Product(name="Papel higiênico")
+    result, _ = run(monkeypatch, [SUBLIME], cache={"07896061900167": (papel, None)})
+    assert (result["data"].items[0].product, result["data"].items[0].category) == (
+        papel,
         None,
     )
 
@@ -109,7 +112,7 @@ def test_search_failure_keeps_going(monkeypatch):
 
     result, _ = run(monkeypatch, [SUBLIME], search=down)
     assert result["search_results"] == {"07896061900167": []}
-    assert result["data"].items[0].product_id is None
+    assert result["data"].items[0].product is None
 
 
 def test_without_tavily_key_only_the_cache_is_used(monkeypatch):

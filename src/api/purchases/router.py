@@ -154,16 +154,18 @@ def update_purchase(purchase_id: UUID, body: PurchaseIn, user_id: User):
     return _get_one(user_id, purchase_id)
 
 
-def _product_id(conn: psycopg.Connection, body: ItemIn) -> UUID | None:
-    """The product to link: a new one by name ("Criar novo produto"), else the picked one."""
+def _product_id(conn: psycopg.Connection, user_id: str, body: ItemIn) -> UUID | None:
+    """The product to link: a new one by name ("Criar novo produto"), else the picked one.
+    Products are the user's own: another user's id is "not found"."""
     if new := body.new_product:
         return upsert_product(
-            conn, new.name, new.brand, new.package_size, new.package_unit
+            conn, user_id, new.name, new.brand, new.package_size, new.package_unit
         )
     if (
         body.product_id
         and not conn.execute(
-            "SELECT 1 FROM products WHERE id = %s", (body.product_id,)
+            "SELECT 1 FROM products WHERE id = %s AND user_id = %s",
+            (body.product_id, user_id),
         ).fetchone()
     ):
         raise HTTPException(status_code=422, detail="Product not found")
@@ -182,7 +184,7 @@ def update_item(purchase_id: UUID, item_id: UUID, body: ItemIn, user_id: User):
                FROM purchases p
                WHERE i.id = %s AND i.purchase_id = p.id AND p.id = %s AND p.user_id = %s""",
             (
-                _product_id(conn, body),
+                _product_id(conn, user_id, body),
                 body.category,
                 *body.values(),
                 item_id,
@@ -209,7 +211,7 @@ def add_item(purchase_id: UUID, body: ItemIn, user_id: User):
                     total_amount)
                SELECT id, %s, %s, %s, %s, %s, %s, %s FROM purchases WHERE id = %s AND user_id = %s""",
             (
-                _product_id(conn, body),
+                _product_id(conn, user_id, body),
                 body.category,
                 *body.values(),
                 purchase_id,

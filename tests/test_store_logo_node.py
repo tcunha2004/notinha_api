@@ -125,7 +125,8 @@ def test_node_never_blocks_on_failure_or_missing_cnpj(monkeypatch):
         lambda *a, **kw: (_ for _ in ()).throw(httpx.ConnectError("down")),
     )
     state = {
-        "data": ExtractionOutput(store=Store(name="Mercado", id="03.821.728/0001-72"))
+        "user_id": "u",
+        "data": ExtractionOutput(store=Store(name="Mercado", id="03.821.728/0001-72")),
     }
     assert logo_node.node_store_logo(state) == {}  # type: ignore[arg-type]
 

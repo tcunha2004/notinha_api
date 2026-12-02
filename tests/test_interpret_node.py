@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 import pytest
 
 from workflow.extraction.nodes.extract.models import (
@@ -53,7 +51,7 @@ def run(monkeypatch, items, response, search_results=None):
 
 def test_nothing_to_interpret_skips_llm(monkeypatch):
     result, llm = run(
-        monkeypatch, [Item(raw_description="X", code=SUBLIME, product_id=uuid4())], None
+        monkeypatch, [Item(raw_description="X", code=SUBLIME, product=PAPEL)], None
     )
     assert result == {} and llm.messages == []
 
@@ -104,7 +102,7 @@ def test_lines_without_code_are_each_interpreted(monkeypatch):
 
 def test_cached_lines_are_not_sent(monkeypatch):
     items = [
-        Item(raw_description="CACHED", code=SUBLIME, product_id=uuid4()),
+        Item(raw_description="CACHED", code=SUBLIME, product=PAPEL),
         Item(raw_description="PAO"),
     ]
     response = InterpretationResponse(
@@ -112,7 +110,11 @@ def test_cached_lines_are_not_sent(monkeypatch):
     )
     result, llm = run(monkeypatch, items, response)
     assert "CACHED" not in llm.messages[0][1].content
-    assert [i.product and i.product.name for i in result["data"].items] == [None, "Pão"]
+    # The cached line keeps the product the lookup node gave it.
+    assert [i.product and i.product.name for i in result["data"].items] == [
+        PAPEL.name,
+        "Pão",
+    ]
 
 
 def test_render_items_includes_search_results_only_where_found():

@@ -1,12 +1,11 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor, wait
-from uuid import UUID
 
 import httpx
 
 from common.db import connect
 from common.settings import TAVILY_API_KEY
-from workflow.extraction.nodes.extract.models import Item, ItemCategory
+from workflow.extraction.nodes.extract.models import Item, ItemCategory, Product
 from workflow.extraction.state import GraphState
 
 log = logging.getLogger(__name__)
@@ -75,14 +74,22 @@ def search_all(codes: dict[str, str]) -> dict[str, list[dict]]:
     return {key: f.result() if f in done else [] for key, f in futures.items()}
 
 
-def cached_products(keys: list[str]) -> dict[str, tuple[UUID, str | None]]:
-    """{gtin: (product_id, category)} for the keys the gtins cache knows."""
+def cached_products(keys: list[str]) -> dict[str, tuple[Product, str | None]]:
+    """{gtin: (product, category)} for the keys the gtins cache knows. The cache is global and holds
+    values, not rows: the save node makes each user's own product from them."""
     with connect() as conn:
         rows = conn.execute(
-            "SELECT gtin, product_id, category::text FROM gtins WHERE gtin = ANY(%s)",
+            """SELECT gtin, name, brand, package_size::float8, package_unit, category::text
+               FROM gtins WHERE gtin = ANY(%s)""",
             (keys,),
         ).fetchall()
-    return {gtin: (product_id, category) for gtin, product_id, category in rows}
+    return {
+        gtin: (
+            Product(name=name, brand=brand, package_size=size, package_unit=unit),
+            category,
+        )
+        for gtin, name, brand, size, unit, category in rows
+    }
 
 
 def node_lookup(state: GraphState) -> dict:
@@ -98,7 +105,7 @@ def node_lookup(state: GraphState) -> dict:
     hits = cached_products(sorted(printed))
     for item in items:
         if (key := gtin_key(item.code)) in hits:
-            item.product_id, category = hits[key]
+            item.product, category = hits[key]
             item.category = ItemCategory(category) if category else None
 
     misses = sorted(printed.keys() - hits.keys())

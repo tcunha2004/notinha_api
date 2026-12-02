@@ -75,9 +75,11 @@ def test_existing_database_without_version_table_is_adopted_keeping_its_data(
     """The dev database: built from schema.sql + hand-run upgrade scripts, no schema_version."""
     url = scratch_db()
     with psycopg.connect(url) as conn:
-        if upgrades_applied:  # all the upgrade scripts ran by hand
-            conn.execute((DB / "schema.sql").read_text(encoding="utf-8"))
-            conn.execute("DROP TABLE schema_version")
+        if upgrades_applied:
+            # The upgrade scripts that existed (up to 0005) ran by hand. 0006 moves data around and
+            # is not re-runnable: a real database never had it applied by hand.
+            for name in ALL[: ALL.index("0006_per_user_catalog")]:
+                conn.execute((MIGRATIONS / f"{name}.sql").read_text(encoding="utf-8"))
         else:  # only the baseline
             conn.execute((MIGRATIONS / f"{ALL[0]}.sql").read_text(encoding="utf-8"))
         conn.execute(
@@ -86,7 +88,8 @@ def test_existing_database_without_version_table_is_adopted_keeping_its_data(
 
     applied = migrate(url)
 
-    assert applied == ALL[1:]  # the baseline is adopted, not run
+    # The baseline is adopted, not run. Hand-run upgrades are harmless to run again (they are idempotent).
+    assert applied == ALL[1:]
     assert versions(url) == ALL
     assert run(url, "SELECT google_sub FROM users") == [("g",)]
     reference = scratch_db()
@@ -140,3 +143,189 @@ def test_unique_receipt_index_refuses_to_run_over_existing_duplicates(
 
     assert versions(url)[-1] == before
     assert run(url, "SELECT count(*) FROM purchases") == [(2,)]
+
+
+def test_per_user_catalog_splits_the_shared_rows_without_losing_data(
+    scratch_db, tmp_path
+):
+    """0006 on a database at 0005 with stores, products and gtins shared by two users."""
+    url = scratch_db()
+    for f in MIGRATIONS.glob("*.sql"):
+        if f.stem <= "0005_purchases_unique_receipt":
+            (tmp_path / f.name).write_text(f.read_text(encoding="utf-8"))
+    migrate(url, tmp_path)
+
+    def one(conn, sql, *args):
+        return conn.execute(sql, args).fetchone()[0]
+
+    with psycopg.connect(url) as conn:
+        ana, bia, _idle = (
+            one(
+                conn,
+                "INSERT INTO users (google_sub, email, name, picture) VALUES (%s, 'e', 'n', 'p') RETURNING id",
+                sub,
+            )
+            for sub in ("a", "b", "c")
+        )
+        shared, only_ana, orphan = (
+            one(
+                conn,
+                "INSERT INTO stores (cnpj, name, address, logo) VALUES (%s, %s, 'Rua A', %s) RETURNING id",
+                cnpj,
+                name,
+                logo,
+            )
+            for cnpj, name, logo in (
+                ("11", "Mercado", "https://x/logo.png"),
+                ("22", "Padaria", None),
+                ("33", "Sem compras", None),
+            )
+        )
+        brand = one(
+            conn,
+            "INSERT INTO brands (name, key) VALUES ('Pilão', 'pilao') RETURNING id",
+        )
+        cafe, arroz, _unused, only_cached = (
+            one(
+                conn,
+                "INSERT INTO products (name, brand_id, package_size, package_unit) VALUES (%s, %s, %s, %s) RETURNING id",
+                *args,
+            )
+            for args in (
+                ("Café", brand, 500, "g"),
+                ("Arroz", None, None, None),
+                ("Nunca usado", None, None, None),
+                ("Só no cache", None, 1, "un"),
+            )
+        )
+        conn.execute(
+            "INSERT INTO gtins (gtin, product_id, category) VALUES ('00007896061900167', %s, 'MATINAIS'), ('00000000000000', %s, NULL)",
+            (cafe, only_cached),
+        )
+
+        def purchase(user, store, at):
+            return one(
+                conn,
+                "INSERT INTO purchases (user_id, store_id, purchased_at, s3_object_key, status)"
+                " VALUES (%s, %s, %s, 'k', 'ok') RETURNING id",
+                user,
+                store,
+                at,
+            )
+
+        items = {  # purchase -> products of its lines
+            purchase(ana, shared, "2025-03-15 10:00"): [cafe, arroz],
+            purchase(ana, shared, "2025-03-16 10:00"): [cafe, None],
+            purchase(ana, only_ana, "2025-03-17 10:00"): [arroz],
+            purchase(bia, shared, "2025-03-15 10:00"): [cafe],  # same time: other user
+            purchase(bia, None, None): [arroz],
+        }
+        for purchase_id, products in items.items():
+            for product in products:
+                conn.execute(
+                    "INSERT INTO purchase_items (purchase_id, product_id) VALUES (%s, %s)",
+                    (purchase_id, product),
+                )
+        for user, prices in (
+            (ana, {str(shared): 10, str(only_ana): 5, str(orphan): 1}),
+            (bia, {str(shared): 9}),
+        ):
+            conn.execute(
+                "INSERT INTO smart_list_items (user_id, key, name, typical_quantity, typical_unit,"
+                " interval_days, last_bought_at, urgency, prices)"
+                " VALUES (%s, 'cafe', 'Café', 1, 'UN', 7, '2025-03-15', 1, %s)",
+                (user, psycopg.types.json.Jsonb(prices)),
+            )
+
+    assert migrate(url) == ["0006_per_user_catalog"]
+
+    with psycopg.connect(url) as conn:
+        # Stores: one row per (user, cnpj); the one nobody bought from is gone.
+        stores = conn.execute(
+            "SELECT user_id, cnpj, name, address, logo FROM stores ORDER BY cnpj, user_id"
+        ).fetchall()
+        assert sorted(stores) == sorted(
+            [
+                (ana, "11", "Mercado", "Rua A", "https://x/logo.png"),
+                (bia, "11", "Mercado", "Rua A", "https://x/logo.png"),
+                (ana, "22", "Padaria", "Rua A", None),
+            ]
+        )
+        # Every purchase kept its store (same CNPJ) and now points at its own user's row.
+        assert conn.execute(
+            """SELECT u.google_sub, s.cnpj, p.purchased_at::text FROM purchases p
+               LEFT JOIN stores s ON s.id = p.store_id AND s.user_id = p.user_id
+               JOIN users u ON u.id = p.user_id ORDER BY 1, 3"""
+        ).fetchall() == [
+            ("a", "11", "2025-03-15 10:00:00"),
+            ("a", "11", "2025-03-16 10:00:00"),
+            ("a", "22", "2025-03-17 10:00:00"),
+            ("b", "11", "2025-03-15 10:00:00"),
+            ("b", None, None),
+        ]
+        assert conn.execute(
+            "SELECT count(*) FROM purchases WHERE store_id IS NULL"
+        ).fetchone() == (1,)
+
+        # Products: a copy per user that used it; unused ones are gone; items keep their product.
+        assert conn.execute("SELECT count(*) FROM products").fetchone() == (4,)
+        assert sorted(
+            conn.execute(
+                """SELECT u.google_sub, pr.name, count(*) FROM purchase_items i
+                   JOIN purchases p ON p.id = i.purchase_id
+                   LEFT JOIN products pr ON pr.id = i.product_id AND pr.user_id = p.user_id
+                   JOIN users u ON u.id = p.user_id GROUP BY 1, 2""",
+            ).fetchall(),
+            key=str,
+        ) == sorted(
+            [
+                ("a", "Café", 2),
+                ("a", "Arroz", 2),
+                ("a", None, 1),
+                ("b", "Café", 1),
+                ("b", "Arroz", 1),
+            ],
+            key=str,
+        )
+        assert conn.execute(
+            "SELECT name, brand_id, package_size::int, package_unit FROM products WHERE name = 'Café' AND user_id = %s",
+            (bia,),
+        ).fetchone() == ("Café", brand, 500, "g")
+        assert conn.execute(
+            "SELECT count(*) FROM products WHERE name IN ('Nunca usado', 'Só no cache')"
+        ).fetchone() == (0,)
+
+        # gtins hold the product's values, no longer a reference to anyone's row.
+        assert conn.execute(
+            """SELECT gtin, name, brand, package_size::int, package_unit, category::text
+               FROM gtins ORDER BY gtin"""
+        ).fetchall() == [
+            ("00000000000000", "Só no cache", None, 1, "un", None),
+            ("00007896061900167", "Café", "Pilão", 500, "g", "MATINAIS"),
+        ]
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'gtins' AND column_name = 'product_id'"
+        ).fetchone() == (0,)
+
+        # smart_list prices follow each user's own store ids; the unknown one is dropped.
+        for user, expected in (
+            (ana, {"11": 10, "22": 5}),
+            (bia, {"11": 9}),
+        ):
+            [prices] = conn.execute(
+                "SELECT prices FROM smart_list_items WHERE user_id = %s", (user,)
+            ).fetchone()
+            own = dict(
+                conn.execute(
+                    "SELECT id::text, cnpj FROM stores WHERE user_id = %s", (user,)
+                ).fetchall()
+            )
+            assert {own[k]: v for k, v in prices.items()} == expected
+
+        # The receipt index and the new identity rules hold.
+        assert conn.execute(
+            "SELECT count(*) FROM pg_indexes WHERE indexname = 'purchases_receipt_idx'"
+        ).fetchone() == (1,)
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute("INSERT INTO stores (user_id, cnpj) VALUES (%s, '11')", (ana,))
+    assert migrate(url) == []

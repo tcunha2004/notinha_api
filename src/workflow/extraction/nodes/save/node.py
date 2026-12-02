@@ -1,4 +1,5 @@
 import mimetypes
+import unicodedata
 from typing import cast
 from uuid import UUID
 
@@ -50,20 +51,28 @@ def find_or_create_product(
         if row:
             return row[0]
 
-    # 2. Known barcode: the lookup node found it in the gtins cache.
-    if item.product_id:
-        return item.product_id
-
-    # 3. Same name + brand + size + unit, in any store; or a new product.
+    # 2. Same name + brand + size + unit, in any of the user's stores; or a new product of theirs.
+    #    The values come from the interpretation, or from the gtins cache (lookup node): the cache
+    #    never gives a row, each user always gets their own product.
     p = item.product
     if not (p and p.name):
         return None
-    product_id = upsert_product(conn, p.name, p.brand, p.package_size, p.package_unit)
+    product_id = upsert_product(
+        conn, user_id, p.name, p.brand, p.package_size, p.package_unit
+    )
     # Only search-backed interpretations go into the shared cache: a guess must not reach every user.
     if item.used_search and (key := gtin_key(item.code)):
         conn.execute(
-            "INSERT INTO gtins (gtin, product_id, category) VALUES (%s, %s, %s) ON CONFLICT (gtin) DO NOTHING",
-            (key, product_id, item.category),
+            """INSERT INTO gtins (gtin, name, brand, package_size, package_unit, category)
+               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (gtin) DO NOTHING""",
+            (
+                key,
+                p.name,
+                " ".join((p.brand or "").split()) or None,
+                p.package_size,
+                p.package_unit,
+                item.category,
+            ),
         )
     return product_id
 
@@ -88,6 +97,18 @@ def remembered_category(
     return row[0] if row else None
 
 
+def display_name(name: str) -> str:
+    """The spelling a brand is shown with, to every user: brand_key ignores combining marks and
+    compatibility forms, so without this the first user to type a brand could decorate it for all
+    (strikethrough, zalgo, fullwidth letters). Accents stay (é is one letter after NFKC)."""
+    clean = "".join(
+        c
+        for c in unicodedata.normalize("NFKC", name)
+        if unicodedata.category(c) != "Mn"
+    )
+    return clean or name
+
+
 def upsert_brand(conn: psycopg.Connection, name: str) -> UUID:
     """Id of the brand with this name (see brand_key), created if new.
     Keeps the first saved spelling."""
@@ -101,32 +122,46 @@ def upsert_brand(conn: psycopg.Connection, name: str) -> UUID:
         """INSERT INTO brands (name, key) VALUES (%s, %s)
            ON CONFLICT (key) DO UPDATE SET name = brands.name
            RETURNING id""",
-        (name, key),
+        (display_name(name), key),
     ).fetchone()
     return row[0]  # type: ignore[index]
 
 
 def upsert_product(
     conn: psycopg.Connection,
+    user_id: str,
     name: str,
     brand: str | None,
     package_size: float | None,
     package_unit: str | None,
 ) -> UUID:
-    """Id of the product with these values (name ignoring case), created if new.
+    """Id of the user's product with these values (name ignoring case), created if new.
     The brand comes in as text and becomes brand_id here (see upsert_brand).
-    Never changes an existing product: it's shared by every user's items."""
+    Never changes an existing product."""
     brand = " ".join((brand or "").split())
     brand_id = upsert_brand(conn, brand) if brand else None
+    # Read first, like upsert_brand: an upsert locks the existing row until commit, and a save keeps
+    # its transaction open through the S3 upload, so a second receipt of the same user with the
+    # same products would wait (or deadlock when their order differs).
+    # ponytail: two receipts of one user at once, with several NEW products in opposite order, can
+    # still deadlock (each insert waits for the other's uncommitted row). Rare; Postgres aborts one.
+    if row := conn.execute(
+        """SELECT id FROM products
+           WHERE user_id = %s AND lower(name) = lower(%s) AND brand_id IS NOT DISTINCT FROM %s
+             AND package_size IS NOT DISTINCT FROM %s AND package_unit IS NOT DISTINCT FROM %s""",
+        (user_id, name, brand_id, package_size, package_unit),
+    ).fetchone():
+        return row[0]
     # The ON CONFLICT columns must match products_identity_idx (schema.sql) exactly.
-    # DO UPDATE (a no-op that keeps the saved casing) instead of DO NOTHING,
-    # so RETURNING also gives the id of an existing row.
+    # DO UPDATE (a no-op that keeps the saved casing) instead of DO NOTHING covers another
+    # transaction creating it in between: RETURNING gives its id.
     row = conn.execute(
-        """INSERT INTO products (name, brand_id, package_size, package_unit) VALUES (%s, %s, %s, %s)
-           ON CONFLICT (lower(name), brand_id, package_size, package_unit)
+        """INSERT INTO products (user_id, name, brand_id, package_size, package_unit)
+           VALUES (%s, %s, %s, %s, %s)
+           ON CONFLICT (user_id, lower(name), brand_id, package_size, package_unit)
            DO UPDATE SET name = products.name
            RETURNING id""",
-        (name, brand_id, package_size, package_unit),
+        (user_id, name, brand_id, package_size, package_unit),
     ).fetchone()
     return row[0]  # type: ignore[index]
 
@@ -140,15 +175,22 @@ def node_save(state: GraphState) -> dict:
     # One transaction: commits at the end of the block, rolls back on any exception.
     with connect() as conn:
         store_id = None
+        # The store is the user's own row: a receipt only ever changes its owner's store.
         if store and store.id:  # no CNPJ = can't identify the store, leave it null
             row = conn.execute(
-                """INSERT INTO stores (cnpj, name, address, logo) VALUES (%s, %s, %s, %s)
-                   ON CONFLICT (cnpj) DO UPDATE SET
+                """INSERT INTO stores (user_id, cnpj, name, address, logo) VALUES (%s, %s, %s, %s, %s)
+                   ON CONFLICT (user_id, cnpj) DO UPDATE SET
                        name = COALESCE(EXCLUDED.name, stores.name),
                        address = COALESCE(EXCLUDED.address, stores.address),
                        logo = COALESCE(EXCLUDED.logo, stores.logo)
                    RETURNING id""",
-                (store.id, store.name, store.address, state.get("store_logo")),
+                (
+                    state["user_id"],
+                    store.id,
+                    store.name,
+                    store.address,
+                    state.get("store_logo"),
+                ),
             ).fetchone()
             store_id = row[0]  # type: ignore[index]
 

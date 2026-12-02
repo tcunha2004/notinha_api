@@ -14,13 +14,16 @@ CREATE TABLE users (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Each user has their own stores: one user's receipt can never rename another's store or logo.
 CREATE TABLE stores (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    cnpj       text NOT NULL UNIQUE,
+    user_id    uuid NOT NULL REFERENCES users (id),
+    cnpj       text NOT NULL,
     name       text,
     address    text,
     logo       text,  -- image URL found on the web (store_logo node); NULL = not found
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (user_id, cnpj)
 );
 
 -- Same values as PaymentMethod in src/workflow/extraction/nodes/extract/models.py
@@ -52,7 +55,8 @@ CREATE INDEX ON purchases (store_id);
 -- when two uploads race. A NULL store or date (partial "needs_review" extraction) never conflicts.
 CREATE UNIQUE INDEX purchases_receipt_idx ON purchases (user_id, store_id, purchased_at);
 
--- One row per brand, shared by every user. Its logo is searched in the background after an upload.
+-- One row per brand, shared by every user (the key hides case/accents/spaces, so no user can make a
+-- brand mean something else for another). Its logo is searched in the background after an upload.
 CREATE TABLE brands (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     name        text NOT NULL,         -- spelling of the first time it was saved ("Pilão")
@@ -63,26 +67,33 @@ CREATE TABLE brands (
 );
 
 -- Standardized product, the same across stores (interpreted by the LLM from raw_description).
+-- Each user has their own: a product made by hand, or any text a receipt carried, is visible only to them.
 CREATE TABLE products (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      uuid NOT NULL REFERENCES users (id),
     name         text NOT NULL,  -- casing of the first time it was saved
     brand_id     uuid REFERENCES brands (id),  -- NULL = no brand
     package_size numeric,  -- in package_unit; NULL for items sold by weight/volume
     package_unit text CHECK (package_unit IN ('g', 'ml', 'un')),
     created_at   timestamptz NOT NULL DEFAULT now()
 );
--- Product identity. lower(): "Café" and "café" are the same product.
+-- Product identity, per user. lower(): "Café" and "café" are the same product.
 -- NULLS NOT DISTINCT: two "Banana prata" with brand_id NULL are the same product, not two.
 CREATE UNIQUE INDEX products_identity_idx
-    ON products (lower(name), brand_id, package_size, package_unit) NULLS NOT DISTINCT;
+    ON products (user_id, lower(name), brand_id, package_size, package_unit) NULLS NOT DISTINCT;
 
--- What a barcode (GTIN/EAN) is, found by a web search. Shared by every user, like products.
+-- What a barcode (GTIN/EAN) is, found by a web search. Shared by every user.
 -- Only search-backed interpretations go in: an LLM guess must not spread to everyone.
+-- It holds the product's values, never a reference to a user's product: each user's save creates or
+-- reuses THEIR OWN product from them.
 CREATE TABLE gtins (
-    gtin       text PRIMARY KEY,  -- 14 digits, zero-padded
-    product_id uuid NOT NULL REFERENCES products (id),
-    category   item_category,
-    created_at timestamptz NOT NULL DEFAULT now()
+    gtin         text PRIMARY KEY,  -- 14 digits, zero-padded
+    name         text NOT NULL,
+    brand        text,              -- brand name as text (see brands); NULL = no brand
+    package_size numeric,
+    package_unit text CHECK (package_unit IN ('g', 'ml', 'un')),
+    category     item_category,
+    created_at   timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE purchase_items (
@@ -157,4 +168,5 @@ INSERT INTO schema_version (version) VALUES
     ('0002_smart_list'),
     ('0003_gtin_cache'),
     ('0004_smart_list_v2'),
-    ('0005_purchases_unique_receipt');
+    ('0005_purchases_unique_receipt'),
+    ('0006_per_user_catalog');
