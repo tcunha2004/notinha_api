@@ -1,15 +1,13 @@
--- One-off: brings a database created before the Lista Inteligente up to schema.sql, keeping its data.
--- A new database doesn't need it (schema.sql already has everything).
-BEGIN;
+-- Lista Inteligente. IF NOT EXISTS: databases that ran the old upgrade_smart_list.sql by hand pass through.
 
-ALTER TABLE purchase_items ADD COLUMN smart_list_hit boolean NOT NULL DEFAULT false;
+ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS smart_list_hit boolean NOT NULL DEFAULT false;
 
--- Lista Inteligente: the day's list of each user, rewritten by the daily run (workflow/smart_list).
-CREATE TABLE smart_list_items (
+-- The day's list of each user, rewritten by the daily run (workflow/smart_list).
+CREATE TABLE IF NOT EXISTS smart_list_items (
     id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id          uuid NOT NULL REFERENCES users (id),
-    key              text NOT NULL,   -- product name normalized (brand_key): "leite integral"
-    name             text NOT NULL,   -- latest product name, for display
+    key              text NOT NULL,   -- item key (smart_list_names.item_key): "leite integral"
+    name             text NOT NULL,   -- item name, for display
     category         item_category,
     typical_quantity numeric NOT NULL,  -- median quantity per purchase, in typical_unit (as printed)
     typical_unit     text NOT NULL,     -- UN, KG, L... as printed
@@ -25,7 +23,7 @@ CREATE TABLE smart_list_items (
 
 -- Items checked off by hand. They count as purchases until a receipt replaces them,
 -- and live outside smart_list_items so the daily rewrite keeps them.
-CREATE TABLE smart_list_checks (
+CREATE TABLE IF NOT EXISTS smart_list_checks (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id    uuid NOT NULL REFERENCES users (id),
     key        text NOT NULL,
@@ -35,6 +33,4 @@ CREATE TABLE smart_list_checks (
     warned     boolean NOT NULL DEFAULT false,  -- a daily run found no receipt sent after it
     dismissed  boolean NOT NULL DEFAULT false   -- "Não tenho a nota"
 );
-CREATE INDEX ON smart_list_checks (user_id, key);
-
-COMMIT;
+CREATE INDEX IF NOT EXISTS smart_list_checks_user_id_key_idx ON smart_list_checks (user_id, key);

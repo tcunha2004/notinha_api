@@ -1,6 +1,23 @@
 import os
+import uuid
 
-# Config reads these at import time; set them before importing the app.
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+# The tests never use the dev database: they run against their own, which they create and migrate.
+# Config reads DATABASE_URL at import time, and load_dotenv() would otherwise pick up the real .env
+# (it walks up directories, even from a worktree), so set everything before importing the app.
+TEST_DATABASE_URL = os.getenv(
+    "TEST_DATABASE_URL", "postgresql://notinha:notinha@localhost:5432/notinha_test"
+)
+if conninfo_to_dict(TEST_DATABASE_URL)["dbname"] == "notinha":
+    pytest.exit(
+        "TEST_DATABASE_URL points at the dev database 'notinha': the tests wipe their database.",
+        returncode=2,
+    )
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 # Plain assignment for the client ID: a real value from .env would break the audience assert.
 os.environ["GOOGLE_CLIENT_ID"] = "test-client-id"
 os.environ.setdefault("AWS_REGION", "us-east-1")
@@ -9,11 +26,11 @@ os.environ.setdefault("S3_BUCKET_NAME", "test-bucket")
 os.environ["COOKIE_SECURE"] = "false"
 
 import fakeredis
-import pytest
 from fastapi.testclient import TestClient
 
 from api.auth.auth import get_redis
 from api.main import api
+from api.migrate import migrate
 
 
 @pytest.fixture(autouse=True)
@@ -62,3 +79,69 @@ def google_claims(monkeypatch):
 
     monkeypatch.setattr("api.auth.auth.id_token.verify_oauth2_token", fake_verify)
     return claims
+
+
+def _url(dbname: str) -> str:
+    return make_conninfo(TEST_DATABASE_URL, dbname=dbname)
+
+
+@pytest.fixture(scope="session")
+def db_server():
+    """Creates the test database if missing and migrates it with the real migration runner.
+    FAILS (never skips) when Postgres is unreachable: a skipped SQL test looks like a green run."""
+    try:
+        with psycopg.connect(_url("postgres"), autocommit=True, connect_timeout=3) as c:
+            name = conninfo_to_dict(TEST_DATABASE_URL)["dbname"]
+            if not c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+                c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    except psycopg.OperationalError as e:
+        pytest.fail(
+            f"Postgres is not reachable for the tests ({e}).\n"
+            "Start it from the parent folder with `docker compose up -d postgres`, "
+            "or point TEST_DATABASE_URL at another Postgres server.",
+            pytrace=False,
+        )
+    migrate(TEST_DATABASE_URL)
+
+
+def _truncate_all():
+    with psycopg.connect(TEST_DATABASE_URL) as conn:
+        tables = [
+            r[0]
+            for r in conn.execute(
+                "SELECT tablename FROM pg_tables"
+                " WHERE schemaname = 'public' AND tablename <> 'schema_version'"
+            )
+        ]
+        conn.execute(
+            sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(
+                sql.SQL(", ").join(map(sql.Identifier, tables))
+            )
+        )
+
+
+@pytest.fixture
+def test_db(db_server):
+    """Empty migrated test database for one test; leaves no data behind.
+    DB test modules use it with `pytestmark = pytest.mark.usefixtures("test_db")`."""
+    _truncate_all()
+    yield TEST_DATABASE_URL
+    _truncate_all()
+
+
+@pytest.fixture
+def scratch_db(db_server):
+    """Factory of empty throwaway databases (dropped afterwards), for tests of the migrations themselves."""
+    base = conninfo_to_dict(TEST_DATABASE_URL)["dbname"]
+    names: list[str] = []
+
+    def make() -> str:
+        names.append(f"{base}_{uuid.uuid4().hex[:8]}")
+        with psycopg.connect(_url("postgres"), autocommit=True) as c:
+            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(names[-1])))
+        return _url(names[-1])
+
+    yield make
+    with psycopg.connect(_url("postgres"), autocommit=True) as c:
+        for n in names:
+            c.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(n)))
