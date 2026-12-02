@@ -3,7 +3,7 @@ import logging
 import psycopg
 
 from common.db import connect
-from workflow.extraction.nodes.save.node import brand_key
+from common.names import brand_key
 from workflow.extraction.state import GraphState
 from workflow.smart_list.names import item_keys
 

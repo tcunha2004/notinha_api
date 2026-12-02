@@ -25,10 +25,16 @@ def test_dict_rows_and_autocommit_do_not_leak_to_the_next_checkout():
     with db.connect(dict_rows=True, autocommit=True) as conn:
         assert conn.execute("SELECT 1 AS one").fetchone() == {"one": 1}
         assert conn.autocommit
-    for _ in range(3):  # sequential use reuses the same pooled connection
+        dirty = conn.info.backend_pid
+    for _ in range(
+        db.POOL_MAX_SIZE + 1
+    ):  # cycles through the pool until the dirty one is back
         with db.connect() as conn:
             assert conn.execute("SELECT 1").fetchone() == (1,)
             assert not conn.autocommit
+            if conn.info.backend_pid == dirty:
+                return
+    pytest.fail("never got the connection used above back")
 
 
 def test_autocommit_saves_each_statement_even_if_a_later_one_fails():
@@ -83,3 +89,25 @@ def test_a_leaked_connection_is_visible_in_the_pool_stats():
     stats = pool.get_stats()
     assert stats["pool_available"] < stats["pool_size"]
     ctx.__exit__(None, None, None)
+
+
+def test_pool_size_and_timeout_come_from_the_config():
+    pool = db.get_pool()
+    assert pool.max_size == db.POOL_MAX_SIZE
+    assert pool.timeout == db.POOL_TIMEOUT
+
+
+def test_database_down_fails_fast(monkeypatch):
+    """Unreachable Postgres is a quick OperationalError (503), not a 30 s wait on each request."""
+    import time
+
+    import psycopg
+
+    db.close_pool()
+    monkeypatch.setattr(db, "DATABASE_URL", "postgresql://nobody@127.0.0.1:1/none")
+    monkeypatch.setattr(db, "POOL_TIMEOUT", 1)
+    started = time.monotonic()
+    with pytest.raises(psycopg.OperationalError), db.connect():
+        pass
+    assert time.monotonic() - started < 5
+    db.close_pool()

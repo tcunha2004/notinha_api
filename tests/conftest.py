@@ -134,6 +134,7 @@ def test_db(db_server):
     yield TEST_DATABASE_URL
     _truncate_all()
     if db._pool:  # a test that leaked a pooled connection fails here, not a later test
+        db._pool.wait()  # connections still being opened count in pool_size but aren't available yet
         stats = db._pool.get_stats()
         assert stats["pool_available"] == stats["pool_size"], "pooled connection leaked"
 

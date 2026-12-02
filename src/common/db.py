@@ -16,6 +16,7 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql://notinha:notinha@localhost:5432/notinha"
 )
 POOL_MAX_SIZE = int(os.getenv("DB_POOL_MAX_SIZE", "10"))
+POOL_TIMEOUT = 10  # seconds a request waits for a connection
 
 _pool: ConnectionPool | None = None
 _lock = threading.Lock()
@@ -29,6 +30,8 @@ def get_pool() -> ConnectionPool:
                 DATABASE_URL,
                 min_size=1,
                 max_size=POOL_MAX_SIZE,
+                # Postgres down or the pool exhausted: fail with a 503 in seconds, not after the 30 s default.
+                timeout=POOL_TIMEOUT,
                 # A hosted Postgres (Supabase/Neon) is behind a transaction-mode pooler, which breaks
                 # server-side prepared statements (psycopg prepares after 5 executions): turn them off.
                 kwargs={"prepare_threshold": None},

@@ -18,18 +18,21 @@ def fill_brand_logos(limit: int = 20) -> None:
     # pending brands again; add a lock around the round (one API process) if the extra searches cost.
     if not TAVILY_API_KEY:
         return
-    # autocommit: each brand is saved on its own, so a later failure doesn't undo it.
-    with connect(autocommit=True) as conn:
+    # Short checkouts, never one held across the searches: this job runs for minutes and must not
+    # take a slot of the pool from the requests. Each brand is saved on its own, so a later failure
+    # doesn't undo it.
+    with connect() as conn:
         pending = conn.execute(
             "SELECT id, name FROM brands WHERE searched_at IS NULL ORDER BY created_at DESC LIMIT %s",
             (limit,),
         ).fetchall()
-        for brand_id, name in pending:
-            try:
-                logo = search_logo(f"{name} marca logo")
-            except httpx.HTTPError, ValueError:
-                log.exception("Brand logo search failed for %s", name)
-                continue  # searched_at stays NULL: tried again next round
+    for brand_id, name in pending:
+        try:
+            logo = search_logo(f"{name} marca logo")
+        except httpx.HTTPError, ValueError:
+            log.exception("Brand logo search failed for %s", name)
+            continue  # searched_at stays NULL: tried again next round
+        with connect() as conn:
             conn.execute(
                 "UPDATE brands SET logo = %s, searched_at = now() WHERE id = %s",
                 (logo, brand_id),

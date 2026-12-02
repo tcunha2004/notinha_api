@@ -23,9 +23,9 @@ FastAPI backend for Notinha. Login is "Sign in with Google": the frontend sends 
    | `REDIS_URL`        | no       | `redis://localhost:6379/0`                           |
    | `COOKIE_SECURE`    | no       | `true` (set `false` for local http only)             |
    | `TAVILY_API_KEY`   | no       | unset = skip the store logo search                   |
-   | `LOG_LEVEL`        | no       | `INFO` (`DEBUG`, `WARNING`, `ERROR`)                 |
+   | `LOG_LEVEL`        | no       | `INFO` (`DEBUG`, `WARNING`, `ERROR`; anything else fails on start) |
    | `DB_POOL_MAX_SIZE` | no       | `10` (see [Database connections](#database-connections)) |
-   | `SMART_LIST_WORKERS` | no     | `5` (daily run only, see below)                      |
+   | `SMART_LIST_WORKERS` | no     | `5` (daily run only, see below)                    |
 
    `AWS_REGION` is also where the Bedrock models are called (they must be available there).
 
@@ -87,7 +87,8 @@ When Redis is unreachable, routes that need it answer 503 `{"detail": "Unavailab
 The API and the Lambda keep one pool of Postgres connections per process (`psycopg_pool`, opened on first
 use, closed when the API shuts down), instead of a new connection per operation. `DB_POOL_MAX_SIZE` caps it
 (default 10): size it under the connection limit of your database plan, across every API process and
-Lambda that runs at once. When the pool is exhausted for 30 s the request answers 503.
+Lambda that runs at once. A request waits at most 10 s for a connection: with the pool exhausted, or Postgres down, it answers 503
+(and logs why). Long background jobs never hold a connection while they wait on the network.
 
 `DATABASE_URL` can be a **pooled** (transaction-mode) Supabase/Neon string: the pool turns off server-side
 prepared statements (`prepare_threshold=None`), which don't work behind such poolers. Only the migration

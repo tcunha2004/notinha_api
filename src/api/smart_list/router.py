@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Response
 
 from api.purchases.router import User, _when
 from common.db import connect
-from workflow.extraction.nodes.save.node import brand_key
+from common.names import brand_key
 from workflow.smart_list.cycles import MIN_DAYS, StoreTotal, rank_stores
 from workflow.smart_list.names import item_keys
 
