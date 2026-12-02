@@ -5,6 +5,8 @@ import os
 os.environ["GOOGLE_CLIENT_ID"] = "test-client-id"
 os.environ.setdefault("AWS_REGION", "us-east-1")
 os.environ.setdefault("S3_BUCKET_NAME", "test-bucket")
+# Plain assignment: the suite must not depend on the developer's .env (the code default is "true").
+os.environ["COOKIE_SECURE"] = "false"
 
 import fakeredis
 import pytest
