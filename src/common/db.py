@@ -34,7 +34,16 @@ def get_pool() -> ConnectionPool:
                 timeout=POOL_TIMEOUT,
                 # A hosted Postgres (Supabase/Neon) is behind a transaction-mode pooler, which breaks
                 # server-side prepared statements (psycopg prepares after 5 executions): turn them off.
-                kwargs={"prepare_threshold": None},
+                # A network that starts dropping packets silently (a failover, a NAT that forgot the connection)
+                # leaves a query waiting ~15 min for TCP to give up: keepalives and a send timeout make it
+                # fail in ~15 s instead (tested on Linux; macOS ignores tcp_user_timeout).
+                kwargs={
+                    "prepare_threshold": None,
+                    "keepalives_idle": 30,
+                    "keepalives_interval": 10,
+                    "keepalives_count": 3,
+                    "tcp_user_timeout": 15_000,
+                },
                 # A connection idle for long (or frozen with a Lambda container) may have been closed
                 # by the server or the pooler: test it on checkout instead of failing a request.
                 check=ConnectionPool.check_connection,

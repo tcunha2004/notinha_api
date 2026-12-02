@@ -126,6 +126,8 @@ use, closed when the API shuts down), instead of a new connection per operation.
 (default 10): size it under the connection limit of your database plan, across every API process and
 Lambda that runs at once. A request waits at most 10 s for a connection: with the pool exhausted, or Postgres down, it answers 503
 (and logs why). Long background jobs never hold a connection while they wait on the network.
+A connection whose network silently drops (a failover, a NAT that forgot it) fails in about 15 s instead of
+waiting for TCP to give up (minutes): TCP keepalives plus `tcp_user_timeout` (Linux).
 
 `DATABASE_URL` can be a **pooled** (transaction-mode) Supabase/Neon string: the pool turns off server-side
 prepared statements (`prepare_threshold=None`), which don't work behind such poolers. Only the migration

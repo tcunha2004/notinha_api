@@ -111,3 +111,14 @@ def test_database_down_fails_fast(monkeypatch):
         pass
     assert time.monotonic() - started < 5
     db.close_pool()
+
+
+def test_a_dead_network_fails_a_query_in_seconds():
+    """Without these, a connection whose network drops packets silently waits ~15 min (checked on Linux)."""
+    kwargs = db.get_pool().kwargs
+    assert kwargs["tcp_user_timeout"] == 15_000
+    assert kwargs["keepalives_idle"] == 30
+    with (
+        db.connect() as conn
+    ):  # libpq accepts them here too (macOS has no TCP_USER_TIMEOUT)
+        assert conn.execute("SELECT 1").fetchone() == (1,)
