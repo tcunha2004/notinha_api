@@ -27,6 +27,11 @@ def test_pick_logo_skips_photos_and_upgrades_http():
     assert logo_node.pick_logo(images[:2]) is None
 
 
+def test_pick_logo_accepts_an_uppercase_scheme():
+    images = [{"url": "HTTP://x.com/Logo.png", "description": "Store logo"}]
+    assert logo_node.pick_logo(images) == "https://x.com/Logo.png"
+
+
 def test_pick_logo_matches_logo_as_a_word_not_a_substring():
     def pick(url, description=""):
         return logo_node.pick_logo([{"url": url, "description": description}])

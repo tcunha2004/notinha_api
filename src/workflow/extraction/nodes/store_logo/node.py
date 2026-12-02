@@ -19,7 +19,7 @@ def pick_logo(images: list[dict]) -> str | None:
         text = re.sub(
             r"([a-z])([A-Z])", r"\1 \2", text
         ).lower()  # BrandLogo -> brand logo
-        if url.startswith(("https://", "http://")) and re.search(
+        if url.lower().startswith(("https://", "http://")) and re.search(
             r"(?<![a-z])logo(?:s|tipos?|marca)?(?![a-z])", text
         ):
             return (
