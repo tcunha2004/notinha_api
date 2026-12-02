@@ -66,7 +66,9 @@ def failure_reason(error: Exception) -> tuple[str, str | None]:
 
 
 async def _run_graph(r: redis.Redis, job_id: str, state: dict) -> bool:
-    """Runs the pipeline, recording each node the job enters. Returns whether the purchase was saved
+    """Redis is called through a thread, like everything blocking here: a slow remote Redis must not
+    stall the event loop that serves every other request.
+    Runs the pipeline, recording each node the job enters. Returns whether the purchase was saved
     (False: it stopped because of a cancel, checked as every node is about to start, so the next one
     never runs). The job is `done` the moment `save` returns: from then on the purchase exists, a
     cancel answers `done`, and a later error in the rest of the pipeline can't turn it into a failure."""
@@ -81,13 +83,13 @@ async def _run_graph(r: redis.Redis, job_id: str, state: dict) -> bool:
                     # Flag first, so no one reads "done" and still sees a list that isn't refreshing.
                     # ponytail: if the pipeline then fails before the refresh runs, the flag lingers
                     # until its TTL (10 min): the card says "being generated" a while longer.
-                    mark_refreshing(r, state["user_id"])
-                    jobs.done(r, job_id, str(state["uuid"]))
+                    await asyncio.to_thread(mark_refreshing, r, state["user_id"])
+                    await asyncio.to_thread(jobs.done, r, job_id, str(state["uuid"]))
             # A node is starting (the other kind of "tasks" event reports one's end).
             elif "result" not in chunk:
-                if not saved and jobs.is_cancelled(r, job_id):
+                if not saved and await asyncio.to_thread(jobs.is_cancelled, r, job_id):
                     return False
-                jobs.set_step(r, job_id, chunk["name"])
+                await asyncio.to_thread(jobs.set_step, r, job_id, chunk["name"])
     return saved
 
 
@@ -103,7 +105,8 @@ async def run_job(r: redis.Redis, job_id: str, user_id: str, state: dict) -> Non
             log.exception("Upload job %s failed", job_id)
         else:
             log.warning("Upload job %s failed (%s): %r", job_id, reason, e)
-        jobs.fail(r, job_id, reason, purchase_id)  # no effect once the job is done
+        # No effect once the job is done.
+        await asyncio.to_thread(jobs.fail, r, job_id, reason, purchase_id)
         return
     if not saved:
         return
@@ -146,7 +149,7 @@ async def upload_invoice(
     ):
         raise HTTPException(status_code=404, detail="Purchase not found")
 
-    job_id = jobs.create(r, user_id)
+    job_id = await asyncio.to_thread(jobs.create, r, user_id)
     state = {
         "uuid": uuid4(),
         "user_id": user_id,

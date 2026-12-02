@@ -405,3 +405,39 @@ def test_replace_purchase_id_must_be_a_uuid(logged_in, redis_client, pipeline, o
     pipeline()
     assert post_replacing(logged_in, "not-a-uuid").status_code == 422
     assert redis_client.keys("invoice_job:*") == []
+
+
+def test_the_job_never_calls_redis_on_the_event_loop(
+    logged_in, pipeline, redis_client, monkeypatch
+):
+    """Redis is synchronous: called from the async upload code, a slow remote Redis would stall every
+    other request served by the event loop."""
+    import asyncio
+
+    import redis.client
+
+    on_loop = []
+
+    def watch(cls, name):
+        original = getattr(cls, name)
+
+        def wrapper(self, *args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(args[:1] or name)
+            except RuntimeError:
+                pass
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(cls, name, wrapper)
+
+    for cls, name in [
+        (redis.client.Redis, "execute_command"),
+        (redis.client.Pipeline, "execute_command"),
+        (redis.client.Pipeline, "execute"),
+    ]:
+        watch(cls, name)
+    pipeline()
+    job_id = post(logged_in).json()["job_id"]
+    assert status_of(logged_in, job_id).json()["status"] == "done"
+    assert on_loop == []
