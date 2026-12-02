@@ -119,7 +119,7 @@ CREATE TABLE smart_list_items (
     last_bought_at   date NOT NULL,
     urgency          numeric NOT NULL,  -- ordering only, never shown
     prices           jsonb NOT NULL DEFAULT '{}',  -- {store_id: estimated cost of the typical quantity}
-    created_at       timestamptz NOT NULL DEFAULT now(),  -- = run time; checks after it belong to this list
+    created_at       timestamptz NOT NULL DEFAULT now(),  -- = run time, kept by same-day rewrites; checks after it belong to this list
     UNIQUE (user_id, key)
 );
 

@@ -1,6 +1,6 @@
 """Smart list graph against the real Postgres: history, list rewrite and the missing-receipt warning."""
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 
 import psycopg
@@ -11,6 +11,7 @@ from test_save_node import (
     random_cnpj,
 )
 
+from api.smart_list.router import check_item, load_smart_list
 from common.db import DATABASE_URL
 from workflow.extraction.nodes.extract.models import (
     ExtractionOutput,
@@ -24,7 +25,7 @@ from workflow.extraction.state import MediaType, SaveStatus
 from workflow.smart_list.graph import Graph
 from workflow.smart_list.nodes.group_names import node as group_node
 from workflow.smart_list.nodes.load_history.node import node_load_history
-from workflow.smart_list.run import user_ids
+from workflow.smart_list.run import brasilia_today, user_ids
 
 pytestmark = pytest.mark.usefixtures("test_db")
 
@@ -197,3 +198,73 @@ def test_history_ignores_receipts_dated_in_the_future():
     assert (
         node_load_history({"user_id": user_id, "today": TODAY})["purchase_days"] == []
     )
+
+
+def frequent_item_user():
+    """A user whose milk (every 2 days) is due again long before the next shopping trip (every 7),
+    so it stays on the list even right after being checked off."""
+    user_id = new_user()
+    today = brasilia_today()
+    for ago in (14, 7):  # big shopping trips: 5 lines each
+        [(purchase_id,)] = rows(
+            """INSERT INTO purchases (user_id, purchased_at, s3_object_key, status)
+               VALUES (%s, %s, 'k', 'ok') RETURNING id""",
+            user_id,
+            datetime.combine(today - timedelta(ago), time(10)),
+        )
+        for _ in range(5):
+            rows(
+                "INSERT INTO purchase_items (purchase_id, raw_description) VALUES (%s, 'X') RETURNING id",
+                purchase_id,
+            )
+    for ago in (5, 3, 1):
+        save(user_id, datetime.combine(today - timedelta(ago), time(10)))
+    return user_id
+
+
+def rewrite(user_id):
+    Graph().compiler.invoke({"user_id": user_id, "today": brasilia_today()})
+
+
+def test_checked_item_stays_checked_when_the_list_is_rewritten_the_same_day(
+    monkeypatch,
+):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    user_id = frequent_item_user()
+    rewrite(user_id)
+    [item] = load_smart_list(user_id)["items"]
+    assert not item["checked"]
+
+    check_item(item["id"], user_id)
+    rewrite(user_id)  # e.g. the refresh that runs after a receipt upload
+
+    [item] = load_smart_list(user_id)[
+        "items"
+    ]  # still on the list: it is due before the next trip
+    assert item["checked"]
+    check_item(item["id"], user_id)  # the app resends a check made offline
+    assert rows("SELECT 1 FROM smart_list_checks WHERE user_id = %s", user_id) == [(1,)]
+
+
+def test_checked_item_starts_a_new_list_the_next_day(monkeypatch):
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    user_id = frequent_item_user()
+    rewrite(user_id)
+    [item] = load_smart_list(user_id)["items"]
+    # The list and the check are from yesterday.
+    rows(
+        "UPDATE smart_list_items SET created_at = now() - interval '1 day 1 hour' WHERE user_id = %s RETURNING id",
+        user_id,
+    )
+    rows(
+        """INSERT INTO smart_list_checks (user_id, key, checked_at)
+           VALUES (%s, 'leite integral', now() - interval '1 day') RETURNING id""",
+        user_id,
+    )
+
+    rewrite(user_id)
+
+    [item] = load_smart_list(user_id)["items"]
+    assert not item["checked"]
+    check_item(item["id"], user_id)  # a new day: buying it again is a new purchase
+    assert load_smart_list(user_id)["items"][0]["checked"]
