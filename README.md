@@ -99,6 +99,13 @@ expires 1 h after its last change).
 - `failed` carries a `reason`: `unreadable`, `invalid`, `duplicate` (plus the existing `purchase_id`),
   `unavailable` (AI, search or storage throttled, timing out or down: worth trying again) or `unexpected`
   (logged with its traceback).
+- **Re-read ("Ler a nota de novo"):** `upload_invoice` also takes an optional form field `replace_purchase_id`
+  (the user's own purchase, else 404 and no job). If the read succeeds, `save` deletes that purchase and
+  inserts the new one in the same transaction (so the unique receipt index doesn't refuse the same receipt),
+  and removes the old photo from S3 only after the commit (best effort, logged). If the read fails, is
+  cancelled, or turns out to be another receipt the user already has (`duplicate`), the old purchase stays
+  untouched. Corrections made to the old purchase's lines are lost; its Lista Inteligente hits carry over to
+  the lines of the same product.
 - **Cancel:** the job stops before the next node starts, and `save` checks it right before committing, so a
   cancelled upload saves nothing. The job turns `done` the moment `save` returns, so a cancel after the commit
   answers `done`: the purchase stands (only a cancel landing in the microseconds between the last check and the

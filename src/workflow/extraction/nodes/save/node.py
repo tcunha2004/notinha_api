@@ -1,3 +1,4 @@
+import logging
 import mimetypes
 import unicodedata
 from typing import cast
@@ -12,6 +13,8 @@ from common.settings import AWS_REGION, S3_BUCKET_NAME
 from workflow.extraction.nodes.extract.models import Item
 from workflow.extraction.nodes.lookup.node import gtin_key
 from workflow.extraction.state import GraphState
+
+log = logging.getLogger(__name__)
 
 s3 = boto3.client("s3", region_name=AWS_REGION)
 
@@ -170,11 +173,35 @@ def upsert_product(
     return row[0]  # type: ignore[index]
 
 
+def remove_replaced(
+    conn: psycopg.Connection, user_id: str, purchase_id: UUID
+) -> tuple[str | None, list[UUID]]:
+    """Deletes the purchase a re-read replaces (its lines go with it). Returns its photo's S3 key and the
+    products of its lines that were smart-list hits. (None, []) when it is not there (anymore) or not
+    the user's: the read is then saved as a plain new purchase."""
+    hits = [
+        r[0]
+        for r in conn.execute(
+            """SELECT DISTINCT pi.product_id FROM purchase_items pi
+               JOIN purchases p ON p.id = pi.purchase_id
+               WHERE p.id = %s AND p.user_id = %s AND pi.smart_list_hit
+                 AND pi.product_id IS NOT NULL""",
+            (purchase_id, user_id),
+        )
+    ]
+    row = conn.execute(
+        "DELETE FROM purchases WHERE id = %s AND user_id = %s RETURNING s3_object_key",
+        (purchase_id, user_id),
+    ).fetchone()
+    return (row[0], hits) if row else (None, [])
+
+
 def node_save(state: GraphState) -> dict:
     data = state["data"]  # type: ignore[typeddict-item]
     store, purchase = data.store, data.purchase
     purchase_id = state["uuid"]
     key = s3_key(state["user_id"], purchase_id, state["media_type"])
+    old_key = None  # photo of the purchase this read replaces
 
     # One transaction: commits at the end of the block, rolls back on any exception.
     with connect() as conn:
@@ -198,35 +225,51 @@ def node_save(state: GraphState) -> dict:
             ).fetchone()
             store_id = row[0]  # type: ignore[index]
 
+        # A re-read replaces the old purchase in this same transaction: delete first, so the unique index
+        # below doesn't see it, and so that anything that fails from here on (a duplicate of ANOTHER
+        # purchase, S3, a cancel) rolls the delete back and the old purchase stays.
+        hit_products: list[UUID] = []
+        if replaced := state.get("replace_purchase_id"):
+            old_key, hit_products = remove_replaced(conn, state["user_id"], replaced)
+
         # The unique index purchases_receipt_idx (user, store, date/time) is what refuses a repeated
         # receipt, even when two uploads race (the store upsert above already makes the second one
         # wait for the first to commit; the index is the guarantee). ON CONFLICT keeps the
         # transaction usable (no rollback needed to read).
-        inserted = conn.execute(
-            """INSERT INTO purchases (id, user_id, store_id, purchased_at, total_amount,
-                                      payment_method, s3_object_key, status)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-               ON CONFLICT (user_id, store_id, purchased_at) DO NOTHING
-               RETURNING id""",
-            (
-                purchase_id,
-                state["user_id"],
-                store_id,
-                purchase and purchase.purchased_at,
-                purchase and purchase.total_amount,
-                purchase and purchase.payment_method,
-                key,
-                state["save_status"],  # type: ignore[typeddict-item]
-            ),
-        ).fetchone()
-        if not inserted:
-            # Raising rolls back the store upsert too, and S3 (below) is never reached.
-            (existing,) = conn.execute(
+        for _ in range(3):
+            inserted = conn.execute(
+                """INSERT INTO purchases (id, user_id, store_id, purchased_at, total_amount,
+                                          payment_method, s3_object_key, status)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (user_id, store_id, purchased_at) DO NOTHING
+                   RETURNING id""",
+                (
+                    purchase_id,
+                    state["user_id"],
+                    store_id,
+                    purchase and purchase.purchased_at,
+                    purchase and purchase.total_amount,
+                    purchase and purchase.payment_method,
+                    key,
+                    state["save_status"],  # type: ignore[typeddict-item]
+                ),
+            ).fetchone()
+            if inserted:
+                break
+            existing = conn.execute(
                 """SELECT id FROM purchases
                    WHERE user_id = %s AND store_id = %s AND purchased_at = %s""",
                 (state["user_id"], store_id, purchase and purchase.purchased_at),
-            ).fetchone()  # type: ignore[misc]
-            raise DuplicatePurchase(existing)
+            ).fetchone()
+            if existing:
+                # Raising rolls back the store upsert too, and S3 (below) is never reached.
+                raise DuplicatePurchase(existing[0])
+            # The conflicting purchase was deleted between the INSERT and this SELECT: the receipt is
+            # free now, so insert again.
+        else:
+            raise RuntimeError(
+                "The purchase keeps conflicting with one that keeps vanishing"
+            )
         # One by one (not executemany): each line can find the product of the lines saved before it.
         for i in cast(
             list[Item], data.items
@@ -254,6 +297,12 @@ def node_save(state: GraphState) -> dict:
                 ),
             )
 
+        if hit_products:  # the old lines already settled these on the Lista Inteligente
+            conn.execute(
+                "UPDATE purchase_items SET smart_list_hit = true WHERE purchase_id = %s AND product_id = ANY(%s)",
+                (purchase_id, hit_products),
+            )
+
         # Upload last, still inside the transaction: if S3 fails, the rows above roll back.
         cancelled = state.get("is_cancelled") or (lambda: False)
         if cancelled():  # nothing to undo yet: skip the upload
@@ -270,4 +319,14 @@ def node_save(state: GraphState) -> dict:
         if cancelled():
             s3.delete_object(Bucket=S3_BUCKET_NAME, Key=key)
             raise UploadCancelled
+
+    # Committed: only now the old photo can go (before, a failure would leave a live purchase pointing
+    # to a deleted image). Best effort: the worst case is an orphan object, never a lost purchase.
+    if old_key:
+        try:
+            s3.delete_object(Bucket=S3_BUCKET_NAME, Key=old_key)
+        except Exception:
+            log.warning(
+                "Could not remove the replaced photo %s", old_key, exc_info=True
+            )
     return {}
