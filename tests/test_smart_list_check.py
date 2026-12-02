@@ -162,3 +162,31 @@ def test_a_name_grouped_into_a_listed_item_is_checked_off(monkeypatch):
         last_purchase(user_id),
     ) == [(True,)]
     assert q("SELECT 1 FROM smart_list_items WHERE user_id = %s", user_id) == []
+
+
+def test_a_reread_does_not_settle_the_list_again(monkeypatch):
+    # The first read of this receipt already settled the list (its hits carry to the new purchase).
+    # Settling again would eat today's list item and checks that belong to other purchases.
+    monkeypatch.setattr(save_node, "s3", FakeS3())
+    user_id = new_user()
+    q(
+        """INSERT INTO smart_list_items (user_id, key, name, typical_quantity, typical_unit, interval_days,
+                                       last_bought_at, urgency)
+         VALUES (%s, 'leite integral', 'Leite integral', 6, 'UN', 7, '2026-11-01', 1)""",
+        user_id,
+    )
+    save(user_id, datetime(2026, 11, 15, 10))
+    check_node.node_smart_list_check(
+        {
+            "uuid": last_purchase(user_id),
+            "user_id": user_id,
+            "replace_purchase_id": last_purchase(user_id),
+        }
+    )
+    assert q("SELECT count(*) FROM smart_list_items WHERE user_id = %s", user_id) == [
+        (1,)
+    ]
+    assert q(
+        "SELECT smart_list_hit FROM purchase_items WHERE purchase_id = %s",
+        last_purchase(user_id),
+    ) == [(False,)]

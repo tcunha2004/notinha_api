@@ -356,3 +356,52 @@ def test_cancel_answers_the_resulting_state(logged_in, pipeline, redis_client):
     assert response.status_code == 200
     assert response.json()["status"] == "done"
     assert response.json()["purchase_id"]
+
+
+MINE = uuid4()
+
+
+def post_replacing(client, purchase_id):
+    return client.post(
+        "/invoice/upload_invoice",
+        files={"image": ("nota.jpg", b"jpeg-bytes", "image/jpeg")},
+        data={"replace_purchase_id": str(purchase_id)},
+    )
+
+
+@pytest.fixture
+def owns(monkeypatch):
+    monkeypatch.setattr(
+        invoice_router,
+        "owns_purchase",
+        lambda user_id, purchase_id: (user_id, purchase_id) == ("user-1", MINE),
+    )
+
+
+def test_a_reread_hands_the_purchase_to_replace_to_the_graph(logged_in, pipeline, owns):
+    seen = {}
+    pipeline(extract=seen.update)
+    assert post_replacing(logged_in, MINE).status_code == 202
+    assert seen["replace_purchase_id"] == MINE
+
+
+def test_an_upload_without_the_field_replaces_nothing(logged_in, pipeline):
+    seen = {}
+    pipeline(extract=seen.update)
+    post(logged_in)
+    assert "replace_purchase_id" not in seen
+
+
+def test_replacing_a_purchase_that_is_not_the_users_is_404_and_creates_no_job(
+    logged_in, redis_client, pipeline, owns
+):
+    ran = pipeline()
+    assert post_replacing(logged_in, uuid4()).status_code == 404
+    assert redis_client.keys("invoice_job:*") == []
+    assert ran == []
+
+
+def test_replace_purchase_id_must_be_a_uuid(logged_in, redis_client, pipeline, owns):
+    pipeline()
+    assert post_replacing(logged_in, "not-a-uuid").status_code == 422
+    assert redis_client.keys("invoice_job:*") == []

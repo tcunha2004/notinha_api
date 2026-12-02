@@ -59,6 +59,13 @@ def _check_off(conn: psycopg.Connection, user_id: str, purchase_id) -> None:
 
 
 def node_smart_list_check(state: GraphState) -> dict:
+    # A re-read: the first read already settled the list, and its hits were carried to this purchase by
+    # the save node. Settling again would eat list items and checks made since, which belong to other
+    # purchases.
+    # ponytail: a line the first read missed and the re-read finds is not settled; compare with the
+    # old purchase's hits here if that bites.
+    if state.get("replace_purchase_id"):
+        return {}
     # The receipt is already saved: the list must never fail the upload.
     try:
         with connect() as conn:  # one transaction

@@ -2,7 +2,7 @@ import asyncio
 import logging
 from contextlib import aclosing
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import botocore.exceptions
 import httpx
@@ -11,6 +11,7 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
+    Form,
     HTTPException,
     UploadFile,
 )
@@ -19,6 +20,7 @@ from api.auth.auth import current_user_id, get_redis
 from api.background.brand_logo import fill_brand_logos
 from api.background.smart_list import mark_refreshing, refresh_smart_list
 from api.invoice import jobs
+from common.db import connect
 from workflow.extraction.graph import Graph
 from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
 from workflow.extraction.nodes.save.node import DuplicatePurchase, UploadCancelled
@@ -111,19 +113,38 @@ async def run_job(r: redis.Redis, job_id: str, user_id: str, state: dict) -> Non
     await asyncio.to_thread(fill_brand_logos)
 
 
+def owns_purchase(user_id: str, purchase_id: UUID) -> bool:
+    with connect() as conn:
+        return (
+            conn.execute(
+                "SELECT 1 FROM purchases WHERE id = %s AND user_id = %s",
+                (purchase_id, user_id),
+            ).fetchone()
+            is not None
+        )
+
+
 @router.post("/upload_invoice", status_code=202)
 async def upload_invoice(
     background_tasks: BackgroundTasks,
     image: UploadFile,
     user_id: Annotated[str, Depends(current_user_id)],
     r: Annotated[redis.Redis, Depends(get_redis)],
+    replace_purchase_id: Annotated[UUID | None, Form()] = None,
 ):
     """Starts reading the receipt and answers at once with the job to poll (a proxy may cut a
-    request that waits for the AI). The pipeline runs after the response, in this process."""
+    request that waits for the AI). The pipeline runs after the response, in this process.
+    `replace_purchase_id` ("Ler a nota de novo"): the new purchase takes the place of that one, only
+    if the read succeeds (see the save node). It must be the user's own: else 404, and no job."""
     if image.content_type not in set(MediaType):
         raise HTTPException(status_code=400, detail="The file must be an image")
     if image.size and image.size > MAX_IMAGE_SIZE:
         raise HTTPException(status_code=413, detail="The image must have 10 MB maximum")
+
+    if replace_purchase_id and not await asyncio.to_thread(
+        owns_purchase, user_id, replace_purchase_id
+    ):
+        raise HTTPException(status_code=404, detail="Purchase not found")
 
     job_id = jobs.create(r, user_id)
     state = {
@@ -134,6 +155,8 @@ async def upload_invoice(
         # The save node asks this right before committing (see UploadCancelled).
         "is_cancelled": lambda: jobs.is_cancelled(r, job_id),
     }
+    if replace_purchase_id:
+        state["replace_purchase_id"] = replace_purchase_id
     background_tasks.add_task(run_job, r, job_id, user_id, state)
     return {"job_id": job_id}
 

@@ -28,5 +28,7 @@ class GraphState(TypedDict):
     search_results: NotRequired[dict[str, list[dict]]]
     save_status: NotRequired[SaveStatus]
     store_logo: NotRequired[str]
+    # "Ler a nota de novo": the purchase this read replaces (already checked to be the user's).
+    replace_purchase_id: NotRequired[UUID]
     # Set by the upload job: the save node asks it right before committing.
     is_cancelled: NotRequired[Callable[[], bool]]
