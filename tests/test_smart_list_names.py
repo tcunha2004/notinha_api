@@ -3,14 +3,17 @@
 from datetime import date, datetime
 
 import psycopg
+import pytest
 from test_interpret_node import FakeLLM
-from test_save_node import new_user  # skips when Postgres is down
+from test_save_node import new_user
 
 from api.config.config import DATABASE_URL
 from workflow.extraction.nodes.save.node import brand_key
 from workflow.smart_list.nodes.group_names import node as group_node
 from workflow.smart_list.nodes.group_names.models import Grouping, GroupingResponse
 from workflow.smart_list.state import Line
+
+pytestmark = pytest.mark.usefixtures("test_db")
 
 
 def q(sql, *args):

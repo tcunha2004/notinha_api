@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from test_save_node import (  # also skips when Postgres is down
+from test_save_node import (
     FakeS3,
     new_user,
     random_cnpj,
@@ -25,6 +25,8 @@ from workflow.smart_list.__main__ import user_ids
 from workflow.smart_list.graph import Graph
 from workflow.smart_list.nodes.group_names import node as group_node
 from workflow.smart_list.nodes.load_history.node import node_load_history
+
+pytestmark = pytest.mark.usefixtures("test_db")
 
 TODAY = date(2026, 11, 15)
 CNPJ = random_cnpj()

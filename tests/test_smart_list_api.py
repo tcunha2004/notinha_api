@@ -5,11 +5,13 @@ from datetime import datetime, timedelta
 
 import psycopg
 import pytest
-from test_save_node import FakeS3, new_user, random_cnpj  # skips when Postgres is down
+from test_save_node import FakeS3, new_user, random_cnpj
 from test_smart_list_db import save  # 6 × Leite integral receipt
 
 from api.config.config import DATABASE_URL
 from workflow.extraction.nodes.save import node as save_node
+
+pytestmark = pytest.mark.usefixtures("test_db")
 
 
 def q(sql, *args):

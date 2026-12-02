@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from test_save_node import (  # importing it also skips this file when Postgres is down
+from test_save_node import (
     DATA,
     FakeS3,
     state,
@@ -16,6 +16,8 @@ from api.config.config import DATABASE_URL
 from api.purchases import router as purchases_api
 from workflow.extraction.nodes.extract.models import Purchase
 from workflow.extraction.nodes.save import node as save_node
+
+pytestmark = pytest.mark.usefixtures("test_db")
 
 
 class FakeS3WithDelete(FakeS3):

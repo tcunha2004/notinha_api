@@ -13,11 +13,17 @@ ALL = [f.stem for f in sorted(MIGRATIONS.glob("*.sql"))]
 
 def run(url, sql):
     with psycopg.connect(url) as conn:
-        return conn.execute(sql).fetchall() if sql.lstrip().startswith("SELECT") else conn.execute(sql)
+        return (
+            conn.execute(sql).fetchall()
+            if sql.lstrip().startswith("SELECT")
+            else conn.execute(sql)
+        )
 
 
 def versions(url):
-    return [r[0] for r in run(url, "SELECT version FROM schema_version ORDER BY version")]
+    return [
+        r[0] for r in run(url, "SELECT version FROM schema_version ORDER BY version")
+    ]
 
 
 def structure(url):
@@ -70,7 +76,9 @@ def test_existing_database_without_version_table_is_adopted_keeping_its_data(
             conn.execute("DROP TABLE schema_version")
         else:  # only the baseline
             conn.execute((MIGRATIONS / f"{ALL[0]}.sql").read_text())
-        conn.execute("INSERT INTO users (google_sub, email, name, picture) VALUES ('g', 'e', 'n', 'p')")
+        conn.execute(
+            "INSERT INTO users (google_sub, email, name, picture) VALUES ('g', 'e', 'n', 'p')"
+        )
 
     applied = migrate(url)
 
@@ -91,7 +99,9 @@ def test_failed_migration_rolls_back_and_is_not_recorded(scratch_db, tmp_path):
         migrate(url, tmp_path)
 
     assert versions(url) == ["0001_ok"]
-    assert run(url, "SELECT to_regclass('a')::text, to_regclass('b')::text") == [("a", None)]
+    assert run(url, "SELECT to_regclass('a')::text, to_regclass('b')::text") == [
+        ("a", None)
+    ]
 
     (tmp_path / "0002_bad.sql").write_text("CREATE TABLE b (x int);")
     assert migrate(url, tmp_path) == ["0002_bad"]

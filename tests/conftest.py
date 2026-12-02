@@ -89,14 +89,19 @@ def _url(dbname: str) -> str:
 def db_server():
     """Creates the test database if missing and migrates it with the real migration runner.
     FAILS (never skips) when Postgres is unreachable: a skipped SQL test looks like a green run."""
+    error = None
     try:
         with psycopg.connect(_url("postgres"), autocommit=True, connect_timeout=3) as c:
             name = conninfo_to_dict(TEST_DATABASE_URL)["dbname"]
-            if not c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+            if not c.execute(
+                "SELECT 1 FROM pg_database WHERE datname = %s", (name,)
+            ).fetchone():
                 c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     except psycopg.OperationalError as e:
+        error = str(e).splitlines()[0]
+    if error:
         pytest.fail(
-            f"Postgres is not reachable for the tests ({e}).\n"
+            f"Postgres is not reachable for the tests ({error}).\n"
             "Start it from the parent folder with `docker compose up -d postgres`, "
             "or point TEST_DATABASE_URL at another Postgres server.",
             pytrace=False,
@@ -144,4 +149,6 @@ def scratch_db(db_server):
     yield make
     with psycopg.connect(_url("postgres"), autocommit=True) as c:
         for n in names:
-            c.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(n)))
+            c.execute(
+                sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(n))
+            )

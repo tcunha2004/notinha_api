@@ -33,21 +33,27 @@ def migrate(url: str, directory: Path = MIGRATIONS) -> list[str]:
                 " version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
             )
             if legacy:
-                conn.execute("INSERT INTO schema_version (version) VALUES (%s)", (BASELINE,))
+                conn.execute(
+                    "INSERT INTO schema_version (version) VALUES (%s)", (BASELINE,)
+                )
         done = {r[0] for r in conn.execute("SELECT version FROM schema_version")}
         for file in sorted(directory.glob("*.sql")):
             if file.stem in done:
                 continue
             with conn.transaction():
                 conn.execute(file.read_text())  # type: ignore
-                conn.execute("INSERT INTO schema_version (version) VALUES (%s)", (file.stem,))
+                conn.execute(
+                    "INSERT INTO schema_version (version) VALUES (%s)", (file.stem,)
+                )
             applied_now.append(file.stem)
     return applied_now
 
 
 if __name__ == "__main__":
     load_dotenv()
-    url = os.getenv("DATABASE_URL", "postgresql://notinha:notinha@localhost:5432/notinha")
+    url = os.getenv(
+        "DATABASE_URL", "postgresql://notinha:notinha@localhost:5432/notinha"
+    )
     applied = migrate(url)
     for version in applied:
         print(f"applied {version}")
