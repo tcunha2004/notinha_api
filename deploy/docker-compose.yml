@@ -1,0 +1,26 @@
+# Production on the Lightsail box. Run from this folder: docker compose up -d --build
+# Needs ../.env (see .env.example; REDIS_URL=redis://redis:6379/0, COOKIE_SECURE=true)
+# and the built frontend in ./site (notinha_fe: pnpm build, then rsync dist/ here).
+services:
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv:ro
+      - caddy-data:/data # HTTPS certificates: keep them, Let's Encrypt rate-limits reissues
+    restart: unless-stopped
+  api:
+    build: ..
+    env_file: ../.env
+    depends_on: [redis]
+    restart: unless-stopped
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes
+    volumes: [redis-data:/data]
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  redis-data:

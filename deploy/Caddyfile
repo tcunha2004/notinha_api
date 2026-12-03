@@ -1,0 +1,22 @@
+notinhapp.com.br {
+	encode zstd gzip
+
+	# Same-origin API: /api/auth/me reaches the API as /auth/me (handle_path strips the prefix).
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+
+	# The app: unknown paths are React routes, so they get index.html.
+	handle {
+		root * /srv
+		# index.html and sw.js must be revalidated on every deploy; /assets/* names change with each build.
+		@notAssets not path /assets/*
+		header @notAssets Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+www.notinhapp.com.br {
+	redir https://notinhapp.com.br{uri} permanent
+}
