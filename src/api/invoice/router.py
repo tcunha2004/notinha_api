@@ -19,7 +19,7 @@ from fastapi import (
 from api.auth.auth import current_user_id, get_redis
 from api.background.brand_logo import fill_brand_logos
 from api.background.smart_list import mark_refreshing, refresh_smart_list
-from api.invoice import jobs
+from api.invoice import jobs, quota
 from common.db import connect
 from workflow.extraction.graph import Graph
 from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
@@ -97,8 +97,11 @@ async def _run_graph(r: redis.Redis, job_id: str, state: dict) -> bool:
     return saved
 
 
-async def run_job(r: redis.Redis, job_id: str, user_id: str, state: dict) -> None:
-    """The whole pipeline, after the response. Never raises: the outcome goes to the job."""
+async def run_job(
+    r: redis.Redis, job_id: str, user_id: str, state: dict, quota_key: str
+) -> None:
+    """The whole pipeline, after the response. Never raises: the outcome goes to the job.
+    A failure on our side (AI or search down, a bug) gives the day's slot back: the user didn't spend it."""
     try:
         saved = await _run_graph(r, job_id, state)
     except UploadCancelled:
@@ -111,6 +114,8 @@ async def run_job(r: redis.Redis, job_id: str, user_id: str, state: dict) -> Non
             log.warning("Upload job %s failed (%s): %r", job_id, reason, e)
         # No effect once the job is done.
         await asyncio.to_thread(jobs.fail, r, job_id, reason, purchase_id)
+        if reason in ("unavailable", "unexpected"):
+            await asyncio.to_thread(quota.give_back, r, quota_key)
         return
     if not saved:
         return
@@ -153,6 +158,11 @@ async def upload_invoice(
     ):
         raise HTTPException(status_code=404, detail="Purchase not found")
 
+    # Last check: a request refused above spends no slot.
+    quota_key = await asyncio.to_thread(quota.take, r, user_id)
+    if quota_key is None:
+        raise HTTPException(status_code=429, detail="Daily upload limit reached")
+
     job_id = await asyncio.to_thread(jobs.create, r, user_id)
     state = {
         "uuid": uuid4(),
@@ -164,7 +174,7 @@ async def upload_invoice(
     }
     if replace_purchase_id:
         state["replace_purchase_id"] = replace_purchase_id
-    background_tasks.add_task(run_job, r, job_id, user_id, state)
+    background_tasks.add_task(run_job, r, job_id, user_id, state, quota_key)
     return {"job_id": job_id}
 
 

@@ -17,7 +17,7 @@ from botocore.exceptions import (
 )
 from langgraph.types import Command
 
-from api.invoice import jobs
+from api.invoice import jobs, quota
 from api.invoice import router as invoice_router
 from workflow.extraction import graph as graph_module
 from workflow.extraction.nodes.extract.node import InvalidInvoice, UnreadableInvoice
@@ -452,3 +452,52 @@ def test_the_job_never_calls_redis_on_the_event_loop(
     job_id = post(logged_in).json()["job_id"]
     assert status_of(logged_in, job_id).json()["status"] == "done"
     assert on_loop == []
+
+
+# Daily quota: each read is an LLM call, so a user gets DAILY_LIMIT a day.
+def fill_quota(client):
+    for _ in range(quota.DAILY_LIMIT):
+        assert post(client).status_code == 202
+
+
+def test_past_the_daily_limit_is_429_and_nothing_runs(
+    logged_in, redis_client, pipeline
+):
+    ran = pipeline()
+    fill_quota(logged_in)
+    ran.clear()
+    jobs_before = len(redis_client.keys("invoice_job:*"))
+    assert post(logged_in).status_code == 429
+    assert len(redis_client.keys("invoice_job:*")) == jobs_before
+    assert ran == []
+
+
+def test_a_refused_file_or_purchase_spends_no_quota(
+    logged_in, redis_client, pipeline, owns
+):
+    pipeline()
+    logged_in.post(
+        "/invoice/upload_invoice", files={"image": ("a.txt", b"x", "text/plain")}
+    )
+    post_replacing(logged_in, uuid4())  # not the user's: 404
+    assert redis_client.keys("upload_quota:*") == []
+
+
+@pytest.mark.parametrize(
+    "error, given_back",
+    [
+        (UnreadableInvoice("x"), False),  # the AI read it: the slot is spent
+        (InvalidInvoice("x"), False),
+        (httpx.ReadTimeout("tavily"), True),  # our side failed: the user gets it back
+        (RuntimeError("bug"), True),
+    ],
+)
+def test_a_failure_on_our_side_gives_the_slot_back(
+    logged_in, pipeline, scheduled, error, given_back
+):
+    def boom(_state):
+        raise error
+
+    pipeline(extract=boom)
+    fill_quota(logged_in)
+    assert (post(logged_in).status_code == 202) == given_back
